@@ -44,3 +44,6 @@ __screenshots__/
 .env.*
 !.env.example
 .vitest/
+
+# Local wallpaper store images (kept out of git and app bundles)
+/store/

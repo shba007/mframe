@@ -12,27 +12,29 @@ name = "app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.8.0", features = [] }
+tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
-axum = "0.8.9"
-chrono = { version = "0.4.46", features = ["serde"] }
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
-log = "0.4.35"
-mdns-sd = "0.22.1"
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
-tauri = { version = "2.13", features = [] }
-tauri-plugin-log = "2.10.2"
-tauri-plugin-process = "2.4.0"
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs"] }
-totp-rs = { version = "6.0.0", default-features = false, features = ["std", "gen_secret"] }
-uuid = { version = "1.29.3", features = ["v4"] }
+axum = "=0.8.9"
+chrono = { version = "=0.4.46", features = ["serde"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+log = "=0.4.35"
+mdns-sd = "=0.23.1"
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "rustls"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+tauri = { version = "=2.13.1", features = ["protocol-asset"] }
+tauri-plugin-log = "=2.10.2"
+tauri-plugin-process = "=2.4.0"
+tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs"] }
+totp-rs = { version = "=6.0.0", default-features = false, features = ["std", "gen_secret"] }
+uuid = { version = "=1.29.3", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.101.0", features = [
+windows = { version = "=0.101.0", features = [
   "Win32_Foundation",
+  "Win32_Graphics_Gdi",
   "Win32_System_Com",
   "Win32_System_Registry",
   "Win32_UI_Shell",
@@ -40,8 +42,10 @@ windows = { version = "0.101.0", features = [
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.22.4"
-ndk-context = "0.1.1"
+jni = "=0.22.5"
+ndk-context = "=0.1.1"
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+webpki-roots = "=1.0.12"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-updater = "2.14.1"
+tauri-plugin-updater = "=2.14.1"

@@ -1,8 +1,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Base application theme. -->
     <style name="Theme.mframe" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="android:windowBackground">#FF0F0F10</item>
-        <item name="android:colorBackground">#FF0F0F10</item>
+        <item name="android:windowBackground">#FF0B0B0F</item>
+        <item name="android:colorBackground">#FF0B0B0F</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

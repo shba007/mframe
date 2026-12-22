@@ -1,14 +1,15 @@
 {
   "version": "1.0.0",
   "name": "Celebs Wallpapers",
-  "updatedAt": "2026-12-12T00:00:00Z",
+  "updatedAt": "2026-12-22T00:00:00Z",
   "items": [
     {
       "id": "celeb-studio-portrait-01",
       "title": "Editorial Studio Portrait I",
       "author": "Celebs Registry",
       "resolution": "4K",
-      "dimensions": "3840×5760",
+      "orientation": "portrait",
+      "dimensions": "3840×4801",
       "category": "Celebs",
       "tags": ["Portrait", "Editorial", "4K"],
       "palette": ["#241f1c", "#4d433d", "#8d796e", "#cbb6a6", "#efe6dd"],
@@ -19,6 +20,7 @@
       "title": "Editorial Studio Portrait II",
       "author": "Celebs Registry",
       "resolution": "4K",
+      "orientation": "portrait",
       "dimensions": "3840×5760",
       "category": "Celebs",
       "tags": ["Portrait", "Studio", "4K"],
@@ -30,22 +32,12 @@
       "title": "Monochrome Runway Look",
       "author": "Celebs Registry",
       "resolution": "4K",
+      "orientation": "portrait",
       "dimensions": "3840×5760",
       "category": "Celebs",
       "tags": ["Fashion", "Studio", "4K"],
       "palette": ["#1f1c1a", "#52463d", "#8f7d6e", "#c9b8a8", "#f0e8df"],
       "url": "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=3840&q=85"
-    },
-    {
-      "id": "celeb-red-carpet-04",
-      "title": "Evening Spotlight Frame",
-      "author": "Celebs Registry",
-      "resolution": "4K",
-      "dimensions": "3840×5760",
-      "category": "Celebs",
-      "tags": ["Portrait", "Editorial", "4K"],
-      "palette": ["#141416", "#3a3a40", "#76716e", "#b9afa6", "#e8e4de"],
-      "url": "https://images.unsplash.com/photo-1517841905240-b1c1722653e1?auto=format&fit=crop&w=3840&q=85"
     }
   ]
 }

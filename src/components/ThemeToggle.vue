@@ -1,12 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useThemeMode } from '@/composables/useThemeMode'
+import { useDarkMode } from '@/composables/useDarkMode'
 
-defineProps<{
-  overlay?: boolean
-}>()
-
-const { mode, cycleMode } = useThemeMode()
+const { mode, cycleMode } = useDarkMode()
 
 const label = computed(() =>
   mode.value === 'system'
@@ -22,23 +18,18 @@ const label = computed(() =>
     type="button"
     :title="label"
     :aria-label="label"
-    class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors"
-    :class="
-      overlay
-        ? 'border-white/20 bg-black/75 text-white hover:bg-black'
-        : 'border-border-subtle bg-surface text-text-primary hover:border-border-strong hover:bg-surface-elevated'
-    "
+    class="flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-[8px] border border-border-subtle bg-surface-elevated px-3 text-xs font-medium text-text-primary transition-colors duration-150 hover:border-accent"
     @click="cycleMode"
   >
     <!-- System (Monitor icon) -->
     <svg
       v-if="mode === 'system'"
       xmlns="http://www.w3.org/2000/svg"
-      class="h-4 w-4"
+      class="h-3.5 w-3.5"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      stroke-width="2"
+      stroke-width="1.8"
       stroke-linecap="round"
       stroke-linejoin="round"
     >
@@ -51,11 +42,11 @@ const label = computed(() =>
     <svg
       v-else-if="mode === 'light'"
       xmlns="http://www.w3.org/2000/svg"
-      class="h-4 w-4"
+      class="h-3.5 w-3.5"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      stroke-width="2"
+      stroke-width="1.8"
       stroke-linecap="round"
       stroke-linejoin="round"
     >
@@ -74,15 +65,16 @@ const label = computed(() =>
     <svg
       v-else
       xmlns="http://www.w3.org/2000/svg"
-      class="h-4 w-4"
+      class="h-3.5 w-3.5"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      stroke-width="2"
+      stroke-width="1.8"
       stroke-linecap="round"
       stroke-linejoin="round"
     >
       <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
     </svg>
+    <span class="capitalize">{{ mode }}</span>
   </button>
 </template>

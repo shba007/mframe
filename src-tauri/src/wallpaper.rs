@@ -1,17 +1,276 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use image::codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder};
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageEncoder, ImageFormat};
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter};
 
 use crate::models::WallpaperProgress;
 
-fn emit_progress(app: Option<&AppHandle>, title: &str, stage: &str, progress: u8) {
+/// Maximum single wallpaper download size (50 MiB).
+pub const MAX_WALLPAPER_BYTES: usize = 50 * 1024 * 1024;
+/// Maximum cached wallpaper directory size before oldest files are pruned (200 MiB).
+const MAX_CACHE_BYTES: u64 = 200 * 1024 * 1024;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn unique_tmp_path(target: &Path) -> PathBuf {
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("wallpaper");
+    target.with_file_name(format!(".{name}.{pid}.{seq}.tmp"))
+}
+
+pub fn validate_http_url(url: &str) -> Result<&str, String> {
+    let trimmed = url.trim();
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        Ok(trimmed)
+    } else {
+        Err("URL must start with http:// or https://".to_string())
+    }
+}
+
+/// Validates a remote URL for SSRF safety, rejecting loopback, link-local,
+/// unspecified, and cloud-metadata hosts.
+pub fn validate_remote_url(url: &str) -> Result<&str, String> {
+    let trimmed = validate_http_url(url)?;
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Invalid URL.".to_string())?;
+    let host_str = parsed
+        .host_str()
+        .ok_or_else(|| "URL is missing a host.".to_string())?
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+
+    if host_str == "localhost"
+        || host_str.ends_with(".localhost")
+        || host_str == "metadata.google.internal"
+    {
+        return Err("Remote URL cannot target local or metadata hosts.".to_string());
+    }
+
+    if let Ok(ip) = host_str.parse::<std::net::IpAddr>() {
+        let blocked = match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+            }
+        };
+        if blocked {
+            return Err("Remote URL cannot target loopback or link-local addresses.".to_string());
+        }
+    }
+
+    Ok(trimmed)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn short_url_hash(url: &str) -> String {
+    sha256_hex(url.as_bytes()).chars().take(10).collect()
+}
+
+pub fn cache_base_name(wallpaper_id: &str, url: &str) -> String {
+    format!("{}-{}", sanitize_id(wallpaper_id), short_url_hash(url))
+}
+
+fn verify_sha256(bytes: &[u8], expected: Option<&str>) -> Result<(), String> {
+    let Some(expected) = expected.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let actual = sha256_hex(bytes);
+    if actual.eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Wallpaper checksum mismatch (expected {expected}, got {actual})."
+        ))
+    }
+}
+
+/// Strips surrounding quotes that users often paste from "Copy as path".
+pub fn strip_quotes(raw: &str) -> &str {
+    let t = raw.trim();
+    if t.len() >= 2
+        && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))
+    {
+        &t[1..t.len() - 1]
+    } else {
+        t
+    }
+}
+
+/// Resolves a `file://` URI or native absolute filesystem path (Windows drive/UNC
+/// or Unix/Android path). Returns `None` for HTTP(S) URLs and bundled `/store/` paths.
+pub fn resolve_local_file_path(raw: &str) -> Option<PathBuf> {
+    let trimmed = strip_quotes(raw);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return None;
+    }
+    if lower.starts_with("file://") {
+        return reqwest::Url::parse(trimmed).ok()?.to_file_path().ok();
+    }
+    if trimmed.starts_with("/store/") {
+        return None;
+    }
+    // Windows drive path (e.g., C:\... or C:/...) or UNC path (\\server\share\...)
+    let bytes = trimmed.as_bytes();
+    let is_win_drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/');
+    if is_win_drive || trimmed.starts_with("\\\\") || trimmed.starts_with('/') {
+        return Some(PathBuf::from(trimmed));
+    }
+    None
+}
+
+/// Validates a registry source: bundled `/store/...`, remote HTTP(S) URL,
+/// `file://` URI, or native local filesystem path.
+pub fn validate_registry_source(raw: &str) -> Result<(), String> {
+    let trimmed = strip_quotes(raw);
+    if trimmed.is_empty() {
+        return Err("Registry source cannot be empty.".to_string());
+    }
+    if trimmed.starts_with("/store/") || resolve_local_file_path(trimmed).is_some() {
+        return Ok(());
+    }
+    validate_remote_url(trimmed).map(|_| ())
+}
+
+/// Resolves relative wallpaper paths inside a local registry JSON relative to the
+/// registry file's parent directory. Absolute paths and HTTP(S)/`file://`/`/store/` URLs pass through.
+pub fn resolve_registry_item_url(registry_path: &Path, raw_item_url: &str) -> String {
+    let trimmed = strip_quotes(raw_item_url);
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("file://")
+        || lower.starts_with("/store/")
+    {
+        return trimmed.to_string();
+    }
+    if let Some(abs) = resolve_local_file_path(trimmed) {
+        return abs.to_string_lossy().into_owned();
+    }
+    if let Some(parent) = registry_path.parent() {
+        let joined = parent.join(trimmed);
+        return joined.to_string_lossy().into_owned();
+    }
+    trimmed.to_string()
+}
+
+/// Reads a local file with an upper bound on size to prevent unbounded memory use.
+pub async fn read_local_file_limited(path: &Path, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let meta = tokio::fs::metadata(path)
+        .await
+        .map_err(|e| format!("Could not access local file '{}': {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("Path is not a file: '{}'", path.display()));
+    }
+    if meta.len() as usize > max_bytes {
+        return Err(format!(
+            "Local file exceeds maximum allowed size ({max_bytes} bytes)."
+        ));
+    }
+    let bytes = tokio::fs::read(path)
+        .await
+        .map_err(|e| format!("Failed to read local file '{}': {e}", path.display()))?;
+    if bytes.len() > max_bytes {
+        return Err(format!(
+            "Local file exceeds maximum allowed size ({max_bytes} bytes)."
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Reads an HTTP response body with a strict upper bound to prevent unbounded memory use.
+pub async fn read_body_limited(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    if let Some(len) = resp.content_length()
+        && len as usize > max_bytes
+    {
+        return Err(format!("Response exceeds maximum allowed size ({max_bytes} bytes)."));
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Failed to read response bytes: {e}"))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(format!("Response exceeds maximum allowed size ({max_bytes} bytes)."));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+fn prune_cache_dir(cache_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total: u64 = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(meta) = entry.metadata()
+            && meta.is_file()
+        {
+            let len = meta.len();
+            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            total = total.saturating_add(len);
+            files.push((path, len, modified));
+        }
+    }
+    if total <= MAX_CACHE_BYTES {
+        return;
+    }
+    files.sort_by_key(|(_, _, modified)| *modified);
+    for (path, len, _) in files {
+        if total <= MAX_CACHE_BYTES {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
+fn emit_progress(
+    app: Option<&AppHandle>,
+    id: &str,
+    title: &str,
+    stage: &str,
+    progress: u8,
+) {
     if let Some(handle) = app {
         let _ = handle.emit(
             "wallpaper-progress",
             WallpaperProgress {
+                id: Some(id.to_string()),
                 title: title.to_string(),
                 stage: stage.to_string(),
                 progress,
@@ -38,39 +297,123 @@ pub async fn download_and_prepare(
     client: &reqwest::Client,
     url: &str,
     wallpaper_id: &str,
+    expected_sha256: Option<&str>,
     cache_dir: &Path,
     app: Option<&AppHandle>,
     title: &str,
 ) -> Result<PathBuf, String> {
+    if let Some(local_path) = resolve_local_file_path(url) {
+        emit_progress(app, wallpaper_id, title, "Reading local image...", 40);
+        let bytes = read_local_file_limited(&local_path, MAX_WALLPAPER_BYTES).await?;
+        verify_sha256(&bytes, expected_sha256)?;
+        if let Ok(fmt) = image::guess_format(&bytes)
+            && matches!(fmt, ImageFormat::Png | ImageFormat::Jpeg)
+        {
+            emit_progress(app, wallpaper_id, title, "Ready to apply", 78);
+            return Ok(local_path);
+        }
+        // Fallback (e.g. WebP): decode once and store at native resolution as fast lossless PNG.
+        tokio::fs::create_dir_all(cache_dir)
+            .await
+            .map_err(|e| format!("Failed to create wallpaper cache dir: {e}"))?;
+        let filename = cache_base_name(wallpaper_id, url);
+        let out_path = cache_dir.join(format!("{filename}-hq.png"));
+        let out_path_clone = out_path.clone();
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let img = image::load_from_memory(&bytes)
+                .map_err(|e| format!("Unsupported or corrupted image: {e}"))?;
+            save_lossless_png(&img, &out_path_clone)
+        })
+        .await
+        .map_err(|e| format!("Image worker panicked: {e}"))??;
+        prune_cache_dir(cache_dir);
+        emit_progress(app, wallpaper_id, title, "Ready to apply", 78);
+        return Ok(out_path);
+    }
+
+    // Support bundled app assets under `/store/...` directly from Tauri's asset resolver.
+    if url.trim().starts_with("/store/") {
+        let Some(handle) = app else {
+            return Err(format!("Cannot resolve bundled asset '{url}' without app handle."));
+        };
+        let asset_key = url.trim().trim_start_matches('/');
+        let asset = handle
+            .asset_resolver()
+            .get(asset_key.to_string())
+            .ok_or_else(|| format!("Bundled wallpaper asset not found: {url}"))?;
+        let bytes = asset.bytes().to_vec();
+        verify_sha256(&bytes, expected_sha256)?;
+        tokio::fs::create_dir_all(cache_dir)
+            .await
+            .map_err(|e| format!("Failed to create wallpaper cache dir: {e}"))?;
+        let filename = cache_base_name(wallpaper_id, url);
+        let ext = match image::guess_format(&bytes) {
+            Ok(ImageFormat::Jpeg) => "jpg",
+            Ok(ImageFormat::Png) => "png",
+            _ => "png",
+        };
+        let out_path = cache_dir.join(format!("{filename}-orig.{ext}"));
+        if matches!(image::guess_format(&bytes), Ok(ImageFormat::Png | ImageFormat::Jpeg)) {
+            let tmp_path = unique_tmp_path(&out_path);
+            tokio::fs::write(&tmp_path, &bytes)
+                .await
+                .map_err(|e| format!("Failed to write temp wallpaper: {e}"))?;
+            tokio::fs::rename(&tmp_path, &out_path).await.map_err(|e| {
+                let _ = std::fs::remove_file(&tmp_path);
+                format!("Failed to cache bundled wallpaper: {e}")
+            })?;
+        } else {
+            let out_path_clone = out_path.clone();
+            tokio::task::spawn_blocking(move || -> Result<(), String> {
+                let img = image::load_from_memory(&bytes)
+                    .map_err(|e| format!("Unsupported or corrupted bundled image: {e}"))?;
+                save_lossless_png(&img, &out_path_clone)
+            })
+            .await
+            .map_err(|e| format!("Image worker panicked: {e}"))??;
+        }
+        prune_cache_dir(cache_dir);
+        emit_progress(app, wallpaper_id, title, "Ready to apply", 78);
+        return Ok(out_path);
+    }
+
+    let url = validate_remote_url(url)?;
+
     tokio::fs::create_dir_all(cache_dir)
         .await
         .map_err(|e| format!("Failed to create wallpaper cache dir: {e}"))?;
 
-    let filename = sanitize_id(wallpaper_id);
+    let filename = cache_base_name(wallpaper_id, url);
 
     for suffix in ["-orig.png", "-orig.jpg", "-orig.webp", "-hq.png"] {
         let candidate = cache_dir.join(format!("{filename}{suffix}"));
         if let Ok(meta) = tokio::fs::metadata(&candidate).await
             && meta.len() > 0
         {
-            emit_progress(app, title, "Using cached image", 65);
+            if let Some(expected) = expected_sha256.map(str::trim).filter(|s| !s.is_empty())
+                && let Ok(cached_bytes) = tokio::fs::read(&candidate).await
+                && verify_sha256(&cached_bytes, Some(expected)).is_err()
+            {
+                let _ = tokio::fs::remove_file(&candidate).await;
+                continue;
+            }
+            emit_progress(app, wallpaper_id, title, "Using cached image", 65);
             return Ok(candidate);
         }
     }
 
-    emit_progress(app, title, "Downloading image...", 20);
-    let bytes = client
+    emit_progress(app, wallpaper_id, title, "Downloading image...", 20);
+    let resp = client
         .get(url)
         .send()
         .await
         .map_err(|e| format!("Failed to download wallpaper: {e}"))?
         .error_for_status()
-        .map_err(|e| format!("Wallpaper server returned error: {e}"))?
-        .bytes()
-        .await
-        .map_err(|e| format!("Failed to read wallpaper bytes: {e}"))?;
+        .map_err(|e| format!("Wallpaper server returned error: {e}"))?;
+    let bytes = read_body_limited(resp, MAX_WALLPAPER_BYTES).await?;
+    verify_sha256(&bytes, expected_sha256)?;
 
-    emit_progress(app, title, "Preparing crisp image...", 55);
+    emit_progress(app, wallpaper_id, title, "Preparing crisp image...", 55);
 
     if let Ok(fmt) = image::guess_format(&bytes) {
         let ext = match fmt {
@@ -80,10 +423,16 @@ pub async fn download_and_prepare(
         };
         if let Some(ext) = ext {
             let out_path = cache_dir.join(format!("{filename}-orig.{ext}"));
-            tokio::fs::write(&out_path, &bytes)
+            let tmp_path = unique_tmp_path(&out_path);
+            tokio::fs::write(&tmp_path, &bytes)
                 .await
-                .map_err(|e| format!("Failed to cache original wallpaper: {e}"))?;
-            emit_progress(app, title, "Ready to apply", 78);
+                .map_err(|e| format!("Failed to write temp wallpaper: {e}"))?;
+            tokio::fs::rename(&tmp_path, &out_path).await.map_err(|e| {
+                let _ = std::fs::remove_file(&tmp_path);
+                format!("Failed to cache original wallpaper: {e}")
+            })?;
+            prune_cache_dir(cache_dir);
+            emit_progress(app, wallpaper_id, title, "Ready to apply", 78);
             return Ok(out_path);
         }
     }
@@ -99,7 +448,8 @@ pub async fn download_and_prepare(
     .await
     .map_err(|e| format!("Image worker panicked: {e}"))??;
 
-    emit_progress(app, title, "Ready to apply", 78);
+    prune_cache_dir(cache_dir);
+    emit_progress(app, wallpaper_id, title, "Ready to apply", 78);
     Ok(out_path)
 }
 
@@ -128,7 +478,12 @@ fn crop_to_display_no_upscale(img: &DynamicImage, target_w: u32, target_h: u32) 
 
     // Only downsample if larger than target; upscaling lowers perceived sharpness.
     if cropped.width() > target_w || cropped.height() > target_h {
-        cropped.resize_exact(target_w, target_h, FilterType::Lanczos3)
+        let filter = if cfg!(target_os = "android") || cfg!(target_os = "ios") {
+            FilterType::CatmullRom
+        } else {
+            FilterType::Lanczos3
+        };
+        cropped.resize_exact(target_w, target_h, filter)
     } else {
         cropped
     }
@@ -136,8 +491,9 @@ fn crop_to_display_no_upscale(img: &DynamicImage, target_w: u32, target_h: u32) 
 
 fn save_lossless_png(img: &DynamicImage, path: &Path) -> Result<(), String> {
     let rgb = img.to_rgb8();
-    let file = std::fs::File::create(path)
-        .map_err(|e| format!("Failed to create cached wallpaper: {e}"))?;
+    let tmp_path = unique_tmp_path(path);
+    let file = std::fs::File::create(&tmp_path)
+        .map_err(|e| format!("Failed to create temp cached wallpaper: {e}"))?;
     let writer = std::io::BufWriter::new(file);
     let encoder =
         PngEncoder::new_with_quality(writer, CompressionType::Fast, PngFilterType::NoFilter);
@@ -148,7 +504,14 @@ fn save_lossless_png(img: &DynamicImage, path: &Path) -> Result<(), String> {
             rgb.height(),
             image::ExtendedColorType::Rgb8,
         )
-        .map_err(|e| format!("Failed to encode wallpaper PNG: {e}"))?;
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            format!("Failed to encode wallpaper PNG: {e}")
+        })?;
+    std::fs::rename(&tmp_path, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        format!("Failed to finalize cached wallpaper: {e}")
+    })?;
     Ok(())
 }
 
@@ -170,6 +533,9 @@ fn prepare_display_matched_png(source_path: &Path, width: u32, height: u32) -> P
     let matched_path = parent.join(format!("{base}-{width}x{height}.png"));
     if let Ok(meta) = std::fs::metadata(&matched_path)
         && meta.len() > 0
+        && let Ok(src_meta) = std::fs::metadata(source_path)
+        && let (Ok(dst_mod), Ok(src_mod)) = (meta.modified(), src_meta.modified())
+        && dst_mod >= src_mod
     {
         return matched_path;
     }
@@ -215,8 +581,8 @@ pub fn apply_native_wallpaper(path: &Path, target: &str) -> Result<String, Strin
 fn ensure_windows_max_wallpaper_quality() {
     use windows::core::w;
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
-        REG_DWORD,
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD, REG_VALUE_TYPE,
     };
 
     unsafe {
@@ -225,19 +591,34 @@ fn ensure_windows_max_wallpaper_quality() {
             HKEY_CURRENT_USER,
             w!("Control Panel\\Desktop"),
             Some(0),
-            KEY_SET_VALUE,
+            KEY_QUERY_VALUE | KEY_SET_VALUE,
             &mut hkey,
         );
         if status.is_ok() {
-            // Stop Windows from re-compressing wallpapers to default 85% JPEG quality.
-            let quality: u32 = 100;
-            let _ = RegSetValueExW(
+            // Avoid rewriting if the user already configured JPEGImportQuality = 100.
+            let mut existing: u32 = 0;
+            let mut val_type = REG_VALUE_TYPE::default();
+            let mut data_len = std::mem::size_of::<u32>() as u32;
+            let read_ok = RegQueryValueExW(
                 hkey,
                 w!("JPEGImportQuality"),
-                Some(0),
-                REG_DWORD,
-                Some(&quality.to_le_bytes()),
-            );
+                None,
+                Some(&mut val_type),
+                Some(&mut existing as *mut u32 as *mut u8),
+                Some(&mut data_len),
+            )
+            .is_ok();
+            if !read_ok || val_type != REG_DWORD || existing < 100 {
+                // Stop Windows from re-compressing wallpapers to default 85% JPEG quality.
+                let quality: u32 = 100;
+                let _ = RegSetValueExW(
+                    hkey,
+                    w!("JPEGImportQuality"),
+                    Some(0),
+                    REG_DWORD,
+                    Some(&quality.to_le_bytes()),
+                );
+            }
             let _ = RegCloseKey(hkey);
         }
     }
@@ -247,6 +628,10 @@ fn ensure_windows_max_wallpaper_quality() {
 fn apply_windows(path: &Path, target: &str) -> Result<String, String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
     };
@@ -259,17 +644,29 @@ fn apply_windows(path: &Path, target: &str) -> Result<String, String> {
     ensure_windows_max_wallpaper_quality();
 
     // Query exact display pixels & set DPI awareness first so Windows gets 1:1 sharpness.
-    let (mut target_w, mut target_h) = unsafe {
+    let (mut target_w, mut target_h, primary_rect) = unsafe {
         let _ = SetProcessDPIAware();
+        let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let p_rect = if GetMonitorInfoW(hmon, &mut info).as_bool() {
+            Some(info.rcMonitor)
+        } else {
+            None
+        };
         (
             GetSystemMetrics(SM_CXSCREEN).max(1) as u32,
             GetSystemMetrics(SM_CYSCREEN).max(1) as u32,
+            p_rect,
         )
     };
 
     // Try IDesktopWallpaper COM interface first for exact monitor rect & per-monitor control.
     let com_result: Result<String, String> = unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let co_hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = co_hr.is_ok();
         let res = (|| -> Result<String, String> {
             let desktop: IDesktopWallpaper =
                 CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)
@@ -278,30 +675,36 @@ fn apply_windows(path: &Path, target: &str) -> Result<String, String> {
             let _ = desktop.SetPosition(DWPOS_FILL);
 
             let count = desktop.GetMonitorDevicePathCount().unwrap_or(0);
-            if count > 0 {
-                let scan_count = if target.eq_ignore_ascii_case("primary") {
-                    1
-                } else {
-                    count
-                };
-                let mut best_w = 0u32;
-                let mut best_h = 0u32;
-                for idx in 0..scan_count {
-                    if let Ok(monitor_id) = desktop.GetMonitorDevicePathAt(idx)
-                        && let Ok(rect) = desktop.GetMonitorRECT(PCWSTR(monitor_id.0))
-                    {
-                        let w = (rect.right - rect.left).max(0) as u32;
-                        let h = (rect.bottom - rect.top).max(0) as u32;
-                        if w * h > best_w * best_h {
+            let mut primary_monitor_id: Option<windows::core::PWSTR> = None;
+            let mut best_w = 0u32;
+            let mut best_h = 0u32;
+
+            for idx in 0..count {
+                if let Ok(monitor_id) = desktop.GetMonitorDevicePathAt(idx)
+                    && let Ok(rect) = desktop.GetMonitorRECT(PCWSTR(monitor_id.0))
+                {
+                    let is_primary = primary_rect
+                        .map(|pr| pr == rect)
+                        .unwrap_or(rect.left == 0 && rect.top == 0);
+                    let w = (rect.right - rect.left).max(0) as u32;
+                    let h = (rect.bottom - rect.top).max(0) as u32;
+                    if is_primary {
+                        primary_monitor_id = Some(monitor_id);
+                        if target.eq_ignore_ascii_case("primary") {
                             best_w = w;
                             best_h = h;
+                            break;
                         }
                     }
+                    if !target.eq_ignore_ascii_case("primary") && w * h > best_w * best_h {
+                        best_w = w;
+                        best_h = h;
+                    }
                 }
-                if best_w > 0 && best_h > 0 {
-                    target_w = best_w;
-                    target_h = best_h;
-                }
+            }
+            if best_w > 0 && best_h > 0 {
+                target_w = best_w;
+                target_h = best_h;
             }
 
             let matched_path = prepare_display_matched_png(path, target_w, target_h);
@@ -312,9 +715,12 @@ fn apply_windows(path: &Path, target: &str) -> Result<String, String> {
                 .collect();
 
             if target.eq_ignore_ascii_case("primary") && count > 0 {
-                let monitor_id = desktop
-                    .GetMonitorDevicePathAt(0)
-                    .map_err(|e| format!("Monitor path error: {e}"))?;
+                let monitor_id = match primary_monitor_id {
+                    Some(id) => id,
+                    None => desktop
+                        .GetMonitorDevicePathAt(0)
+                        .map_err(|e| format!("Monitor path error: {e}"))?,
+                };
                 desktop
                     .SetWallpaper(PCWSTR(monitor_id.0), PCWSTR(wide_path.as_ptr()))
                     .map_err(|e| format!("SetWallpaper primary failed: {e}"))?;
@@ -326,7 +732,9 @@ fn apply_windows(path: &Path, target: &str) -> Result<String, String> {
                 .map_err(|e| format!("SetWallpaper all monitors failed: {e}"))?;
             Ok("Applied to all monitors.".to_string())
         })();
-        CoUninitialize();
+        if should_uninit {
+            CoUninitialize();
+        }
         res
     };
 
@@ -359,6 +767,7 @@ fn apply_windows(path: &Path, target: &str) -> Result<String, String> {
 fn apply_android(path: &Path, target: &str) -> Result<String, String> {
     use jni::objects::{JObject, JValue};
     use jni::{jni_sig, jni_str, JavaVM};
+    use std::mem::ManuallyDrop;
 
     const FLAG_SYSTEM: i32 = 1;
     const FLAG_LOCK: i32 = 2;
@@ -379,12 +788,14 @@ fn apply_android(path: &Path, target: &str) -> Result<String, String> {
     }
 
     vm.attach_current_thread(|env| -> Result<String, JniMsg> {
-        let context = unsafe { JObject::from_raw(env, ctx.context().cast()) };
+        // Wrap global ref in ManuallyDrop so early returns never call DeleteLocalRef on it.
+        let context = ManuallyDrop::new(unsafe { JObject::from_raw(env, ctx.context().cast()) });
 
-        // Query true device display pixel dimensions (falling back to 1080x2400).
-        let (screen_w, screen_h) = query_android_screen_size(env, &context).unwrap_or((1080, 2400));
+        // Query display size safely via Resources.getDisplayMetrics() (clear any exception if it fails).
+        let (raw_w, raw_h) = query_android_screen_size(env, &context).unwrap_or((1080, 2400));
+        let _ = env.exception_clear();
+        let (screen_w, screen_h) = (raw_w.min(raw_h), raw_w.max(raw_h));
 
-        // Pre-crop with Lanczos3 without ever upscaling, preventing Android parallax/double scaling blur.
         let matched_path = prepare_display_matched_png(path, screen_w, screen_h);
         let path_str = matched_path
             .to_str()
@@ -394,48 +805,19 @@ fn apply_android(path: &Path, target: &str) -> Result<String, String> {
             .new_string(path_str)
             .map_err(|e| JniMsg(format!("Failed to allocate JNI path string: {e}")))?;
 
-        // Decode with inScaled = false & ARGB_8888 so Android never downgrades color or density-scales.
-        let opts_cls = env
-            .find_class(jni_str!("android/graphics/BitmapFactory$Options"))
-            .map_err(|e| JniMsg(format!("BitmapFactory.Options lookup failed: {e}")))?;
-        let opts = env
-            .new_object(&opts_cls, jni_sig!("()V"), &[])
-            .map_err(|e| JniMsg(format!("BitmapFactory.Options init failed: {e}")))?;
-        let _ = env.set_field(&opts, jni_str!("inScaled"), jni_sig!("Z"), JValue::Bool(false));
-
-        let argb_8888 = env
-            .get_static_field(
-                jni_str!("android/graphics/Bitmap$Config"),
-                jni_str!("ARGB_8888"),
-                jni_sig!("Landroid/graphics/Bitmap$Config;"),
-            )
-            .and_then(|v| v.l());
-        if let Ok(cfg) = argb_8888 {
-            let _ = env.set_field(
-                &opts,
-                jni_str!("inPreferredConfig"),
-                jni_sig!("Landroid/graphics/Bitmap$Config;"),
-                JValue::Object(&cfg),
-            );
-        }
-
-        let bitmap = env
-            .call_static_method(
-                jni_str!("android/graphics/BitmapFactory"),
-                jni_str!("decodeFile"),
-                jni_sig!("(Ljava/lang/String;Landroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;"),
-                &[JValue::Object(&j_path), JValue::Object(&opts)],
-            )
-            .map_err(|e| JniMsg(format!("BitmapFactory.decodeFile failed: {e}")))?
-            .l()
-            .map_err(|e| JniMsg(format!("Invalid bitmap return value: {e}")))?;
-
-        if bitmap.is_null() {
-            std::mem::forget(context);
-            return Err(JniMsg(
-                "Android could not decode the downloaded wallpaper image.".to_string(),
-            ));
-        }
+        // Stream directly via FileInputStream so Android avoids decoding a 10MB Java Bitmap / binder stalls.
+        let fis_cls = env
+            .find_class(jni_str!("java/io/FileInputStream"))
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                JniMsg(format!("FileInputStream lookup failed: {e}"))
+            })?;
+        let fis = env
+            .new_object(&fis_cls, jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&j_path)])
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                JniMsg(format!("Failed to open wallpaper file stream: {e}"))
+            })?;
 
         let wm = env
             .call_static_method(
@@ -444,30 +826,44 @@ fn apply_android(path: &Path, target: &str) -> Result<String, String> {
                 jni_sig!("(Landroid/content/Context;)Landroid/app/WallpaperManager;"),
                 &[JValue::Object(&context)],
             )
-            .map_err(|e| JniMsg(format!("WallpaperManager.getInstance failed: {e}")))?
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                let _ = env.call_method(&fis, jni_str!("close"), jni_sig!("()V"), &[]);
+                let _ = env.exception_clear();
+                JniMsg(format!("WallpaperManager.getInstance failed: {e}"))
+            })?
             .l()
-            .map_err(|e| JniMsg(format!("Invalid WallpaperManager instance: {e}")))?;
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                let _ = env.call_method(&fis, jni_str!("close"), jni_sig!("()V"), &[]);
+                let _ = env.exception_clear();
+                JniMsg(format!("Invalid WallpaperManager instance: {e}"))
+            })?;
 
         let set_result = env.call_method(
             &wm,
-            jni_str!("setBitmap"),
-            jni_sig!("(Landroid/graphics/Bitmap;Landroid/graphics/Rect;ZI)I"),
+            jni_str!("setStream"),
+            jni_sig!("(Ljava/io/InputStream;Landroid/graphics/Rect;ZI)I"),
             &[
-                JValue::Object(&bitmap),
+                JValue::Object(&fis),
                 JValue::Object(&JObject::null()),
                 JValue::Bool(true),
                 JValue::Int(which),
             ],
         );
 
-        let _ = env.call_method(&bitmap, jni_str!("recycle"), jni_sig!("()V"), &[]);
-        std::mem::forget(context);
-
-        set_result.map_err(|e| {
+        let err_msg = set_result.err().map(|e| {
             let _ = env.exception_describe();
             let _ = env.exception_clear();
-            JniMsg(format!("WallpaperManager.setBitmap failed: {e}"))
-        })?;
+            format!("WallpaperManager.setStream failed: {e}")
+        });
+
+        let _ = env.call_method(&fis, jni_str!("close"), jni_sig!("()V"), &[]);
+        let _ = env.exception_clear();
+
+        if let Some(msg) = err_msg {
+            return Err(JniMsg(msg));
+        }
 
         Ok(format!("Applied to {scope}."))
     })
@@ -478,55 +874,50 @@ fn apply_android(path: &Path, target: &str) -> Result<String, String> {
 fn query_android_screen_size(env: &mut jni::Env<'_>, context: &jni::objects::JObject<'_>) -> Option<(u32, u32)> {
     use jni::{jni_sig, jni_str};
 
-    let dm_cls = env.find_class(jni_str!("android/util/DisplayMetrics")).ok()?;
-    let dm = env.new_object(&dm_cls, jni_sig!("()V"), &[]).ok()?;
-
-    let wm_svc = env.new_string("window").ok()?;
-    let win_mgr = env
+    let resources = env
         .call_method(
             context,
-            jni_str!("getSystemService"),
-            jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
-            &[jni::objects::JValue::Object(&wm_svc)],
+            jni_str!("getResources"),
+            jni_sig!("()Landroid/content/res/Resources;"),
+            &[],
         )
         .ok()?
         .l()
         .ok()?;
-
-    if !win_mgr.is_null() {
-        if let Ok(display) = env
-            .call_method(
-                &win_mgr,
-                jni_str!("getDefaultDisplay"),
-                jni_sig!("()Landroid/view/Display;"),
-                &[],
-            )
-            .and_then(|v| v.l())
-            && !display.is_null()
-        {
-            let _ = env.call_method(
-                &display,
-                jni_str!("getRealMetrics"),
-                jni_sig!("(Landroid/util/DisplayMetrics;)V"),
-                &[jni::objects::JValue::Object(&dm)],
-            );
-            let w = env
-                .get_field(&dm, jni_str!("widthPixels"), jni_sig!("I"))
-                .ok()
-                .and_then(|v| v.i().ok())
-                .unwrap_or(0);
-            let h = env
-                .get_field(&dm, jni_str!("heightPixels"), jni_sig!("I"))
-                .ok()
-                .and_then(|v| v.i().ok())
-                .unwrap_or(0);
-            if w > 0 && h > 0 {
-                return Some((w as u32, h as u32));
-            }
-        }
+    if resources.is_null() {
+        return None;
     }
 
-    None
+    let dm = env
+        .call_method(
+            &resources,
+            jni_str!("getDisplayMetrics"),
+            jni_sig!("()Landroid/util/DisplayMetrics;"),
+            &[],
+        )
+        .ok()?
+        .l()
+        .ok()?;
+    if dm.is_null() {
+        return None;
+    }
+
+    let w = env
+        .get_field(&dm, jni_str!("widthPixels"), jni_sig!("I"))
+        .ok()
+        .and_then(|v| v.i().ok())
+        .unwrap_or(0);
+    let h = env
+        .get_field(&dm, jni_str!("heightPixels"), jni_sig!("I"))
+        .ok()
+        .and_then(|v| v.i().ok())
+        .unwrap_or(0);
+
+    if w > 0 && h > 0 {
+        Some((w as u32, h as u32))
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -556,12 +947,73 @@ mod tests {
         assert_eq!((out.width(), out.height()), (1080, 2400));
     }
 
+    #[test]
+    fn validates_remote_urls_and_blocks_ssrf_targets() {
+        assert!(validate_remote_url("https://images.unsplash.com/photo-1").is_ok());
+        assert!(validate_remote_url("http://example.com/a.jpg").is_ok());
+        assert!(validate_remote_url("file:///etc/passwd").is_err());
+        assert!(validate_remote_url("http://127.0.0.1:47831/state").is_err());
+        assert!(validate_remote_url("http://localhost/secret").is_err());
+        assert!(validate_remote_url("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(validate_remote_url("http://[::1]/test").is_err());
+    }
+
+    #[test]
+    fn cache_key_changes_when_url_changes_for_same_id() {
+        let a = cache_base_name("my-wall", "https://example.com/v1.jpg");
+        let b = cache_base_name("my-wall", "https://example.com/v2.jpg");
+        assert_ne!(a, b);
+        assert!(a.starts_with("my-wall-"));
+    }
+
+    #[test]
+    fn resolves_local_registry_and_item_paths() {
+        assert_eq!(
+            resolve_local_file_path(r#""C:\Walls\reg.json""#),
+            Some(PathBuf::from(r"C:\Walls\reg.json"))
+        );
+        assert_eq!(
+            resolve_local_file_path("/storage/emulated/0/Download/reg.json"),
+            Some(PathBuf::from("/storage/emulated/0/Download/reg.json"))
+        );
+        #[cfg(windows)]
+        assert!(resolve_local_file_path("file:///C:/Walls/reg.json").is_some());
+        #[cfg(not(windows))]
+        assert!(resolve_local_file_path("file:///storage/emulated/0/reg.json").is_some());
+        assert!(resolve_local_file_path("/store/curated.json").is_none());
+        assert!(resolve_local_file_path("https://example.com/reg.json").is_none());
+
+        assert!(validate_registry_source("/store/curated.json").is_ok());
+        assert!(validate_registry_source(r"C:\Walls\reg.json").is_ok());
+        assert!(validate_registry_source("https://example.com/reg.json").is_ok());
+        assert!(validate_registry_source("http://127.0.0.1/reg.json").is_err());
+
+        let reg = Path::new(r"C:\Walls\reg.json");
+        assert_eq!(
+            resolve_registry_item_url(reg, "https://example.com/a.jpg"),
+            "https://example.com/a.jpg"
+        );
+        let resolved = resolve_registry_item_url(reg, "images/peak.jpg");
+        assert!(resolved.contains("Walls") && resolved.ends_with("peak.jpg"));
+    }
+
+    #[test]
+    fn verifies_optional_sha256_checksums() {
+        let data = b"mframe";
+        let digest = sha256_hex(data);
+        assert!(verify_sha256(data, None).is_ok());
+        assert!(verify_sha256(data, Some(&digest)).is_ok());
+        assert!(verify_sha256(data, Some("deadbeef")).is_err());
+    }
+
     #[cfg(target_os = "windows")]
     #[test]
+    #[ignore = "Requires MFRAME_TEST_IMAGE and mutates the live desktop wallpaper"]
     fn windows_live_apply_preserves_1_to_1_resolution_and_quality() {
-        let orig = std::path::PathBuf::from(
-            r"C:\Users\shba007\AppData\Local\com.modesthumanbrands.mframe\wallpapers\emerald-forest-mist-orig.jpg",
-        );
+        let Ok(path_str) = std::env::var("MFRAME_TEST_IMAGE") else {
+            return;
+        };
+        let orig = std::path::PathBuf::from(path_str);
         if !orig.exists() {
             return;
         }

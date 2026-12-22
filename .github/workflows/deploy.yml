@@ -74,10 +74,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: ${{ matrix.args }}
-          tagName: v__VERSION__
-          releaseName: 'v__VERSION__'
-          releaseDraft: false
-          prerelease: false
+          releaseId: ${{ github.event.release.id }}
 
   # deploy-desktop:
   #   needs: build-desktop
@@ -85,7 +82,6 @@ jobs:
 
   build-mobile:
     env:
-      ANDROID_HOME:
       PLATFORM_ENV: native
 
     strategy:

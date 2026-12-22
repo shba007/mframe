@@ -21,7 +21,7 @@ class MainActivity : TauriActivity() {
   private fun applyWindowSurfaceColor(config: Configuration) {
     val isNight =
       (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    val color = if (isNight) Color.parseColor("#0F0F10") else Color.parseColor("#F3F3F1")
+    val color = if (isNight) Color.parseColor("#0B0B0F") else Color.parseColor("#F3F3F6")
     window.setBackgroundDrawable(ColorDrawable(color))
     window.decorView.setBackgroundColor(color)
   }

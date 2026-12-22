@@ -108,8 +108,8 @@ export default defineConfig({
         name: 'MFrame',
         short_name: 'MFrame',
         description: 'MFrame — local peer-to-peer wallpaper changer & sync app',
-        theme_color: '#f3f3f1',
-        background_color: '#f3f3f1',
+        theme_color: '#f3f3f6',
+        background_color: '#f3f3f6',
         display: 'standalone',
         icons: [
           {

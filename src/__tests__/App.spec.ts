@@ -36,9 +36,9 @@ describe('CollectionView', () => {
       },
     })
 
-    expect(wrapper.text()).toContain('Wallpaper')
-    expect(wrapper.text()).toContain('1 item')
     expect(wrapper.text()).toContain('Deep Teal Peaks')
+    expect(wrapper.text()).toContain('Mountains')
+    expect(wrapper.find('a[href="/wallpaper/teal-peaks"]').exists()).toBe(true)
     expect(wrapper.html()).not.toContain('backdrop-blur')
   })
 })

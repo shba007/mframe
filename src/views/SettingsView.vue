@@ -3,11 +3,14 @@ import { ref, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import { useWallpaperStore } from '@/stores/wallpaper'
+import { useAppNotification } from '@/composables/useAppNotification'
+import { isLocalFilePath, stripQuotes } from '@/services/native'
 
 const store = useWallpaperStore()
+const notify = useAppNotification()
 
 const deviceName = ref('')
-const registryUrls = ref<string[]>(['/registries/curated.json'])
+const registryUrls = ref<string[]>(['/store/curated.json'])
 const newRegistryUrl = ref('')
 const autoApply = ref(true)
 const defaultRemoteTarget = ref('both')
@@ -25,7 +28,6 @@ watch(
       hydrated.value = true
       return
     }
-    // Keep external snapshot changes in sync only when values differ.
     if (deviceName.value.trim() === '' && settings.deviceName) {
       deviceName.value = settings.deviceName
     }
@@ -72,14 +74,31 @@ function statusForUrl(url: string) {
   return store.registryStatuses.find((entry) => entry.url === url)
 }
 
+function isValidRegistryUrl(url: string): boolean {
+  const cleaned = stripQuotes(url)
+  return (
+    cleaned.startsWith('/') ||
+    cleaned.startsWith('https://') ||
+    cleaned.startsWith('http://') ||
+    isLocalFilePath(cleaned)
+  )
+}
+
 async function addRegistryUrl() {
-  const trimmed = newRegistryUrl.value.trim()
+  const trimmed = stripQuotes(newRegistryUrl.value)
   if (!trimmed) {
-    store.showToast('Enter a registry URL first.', 'error')
+    notify.showToast('Enter a registry URL or local file path first.', 'error')
+    return
+  }
+  if (!isValidRegistryUrl(trimmed)) {
+    notify.showToast(
+      'Enter an http(s):// URL, /store/... path, file:// URI, or local file path.',
+      'error',
+    )
     return
   }
   if (registryUrls.value.includes(trimmed)) {
-    store.showToast('Registry URL is already added.', 'error')
+    notify.showToast('Registry URL is already added.', 'error')
     return
   }
   registryUrls.value = [...registryUrls.value, trimmed]
@@ -98,39 +117,63 @@ async function handleReloadRegistries() {
 </script>
 
 <template>
-  <main class="safe-pt safe-pb mx-auto min-h-screen w-full max-w-5xl px-4 sm:px-6 lg:px-8">
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start lg:gap-5">
-      <!-- General & Sync Preferences -->
-      <section class="rounded-[24px] border border-border-subtle bg-surface p-5">
-        <h2 class="mb-4 text-base font-semibold text-text-primary">Device Preferences</h2>
+  <main
+    class="safe-pt safe-pb mx-auto min-h-screen w-full max-w-5xl space-y-3 px-3 sm:px-5 lg:px-6"
+  >
+    <!-- Top 4-cell hairline status strip -->
+    <section
+      class="grid grid-cols-2 overflow-hidden rounded-[12px] border border-border-subtle bg-surface sm:grid-cols-4"
+    >
+      <div class="border-b border-r border-border-subtle p-3.5 sm:border-b-0">
+        <p class="mf-label">Platform</p>
+        <p class="mf-value mt-1 text-xl font-semibold uppercase">{{ store.platform }}</p>
+      </div>
+      <div class="border-b border-border-subtle p-3.5 sm:border-b-0 sm:border-r">
+        <p class="mf-label">Sync Port</p>
+        <p class="mf-value mt-1 text-xl font-semibold">{{ store.snapshot?.port ?? 47831 }}</p>
+      </div>
+      <div class="border-r border-border-subtle p-3.5">
+        <p class="mf-label">Registries</p>
+        <p class="mf-value mt-1 text-xl font-semibold">{{ registryUrls.length }}</p>
+      </div>
+      <div class="p-3.5">
+        <p class="mf-label">Auto-apply</p>
+        <p
+          class="mf-value mt-1 text-xl font-semibold uppercase"
+          :class="autoApply ? 'text-accent' : 'text-dim'"
+        >
+          {{ autoApply ? 'ON' : 'OFF' }}
+        </p>
+      </div>
+    </section>
 
-        <div class="space-y-4">
-          <div
-            class="flex items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-surface-elevated px-4 py-3"
-          >
+    <div class="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:items-start">
+      <!-- Preferences hairline panel -->
+      <section class="overflow-hidden rounded-[12px] border border-border-subtle bg-surface">
+        <div class="border-b border-border-subtle px-4 py-3">
+          <p class="mf-label">Auto-saved</p>
+          <h2 class="mt-0.5 font-display text-lg font-semibold text-text-primary">Preferences</h2>
+        </div>
+
+        <div class="divide-y divide-border-subtle">
+          <div class="flex items-center justify-between gap-3 px-4 py-3.5">
             <div>
               <p class="text-sm font-medium text-text-primary">Appearance</p>
-              <p class="text-xs text-text-secondary">Switch between system, light, and dark mode</p>
+              <p class="text-xs text-text-secondary">System, light, or dark surface</p>
             </div>
             <ThemeToggle />
           </div>
 
-          <div>
-            <label
-              class="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.1em] text-text-muted"
-            >
-              Device Name
-            </label>
+          <div class="px-4 py-3.5">
+            <label class="mf-label mb-1.5 block">Device name</label>
             <input
               v-model="deviceName"
               type="text"
-              class="w-full rounded-xl border border-border-subtle bg-surface-elevated px-3.5 py-2.5 text-sm text-text-primary focus:border-accent focus:outline-none"
+              class="w-full rounded-[8px] border border-border-subtle bg-surface-elevated px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none"
             />
           </div>
 
-          <div
-            class="flex items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-surface-elevated px-4 py-3"
-          >
+          <label class="flex cursor-pointer items-center justify-between gap-3 px-4 py-3.5">
             <div>
               <p class="text-sm font-medium text-text-primary">Auto-apply synced wallpapers</p>
               <p class="text-xs text-text-secondary">
@@ -138,89 +181,85 @@ async function handleReloadRegistries() {
               </p>
             </div>
             <input v-model="autoApply" type="checkbox" class="shrink-0" />
-          </div>
+          </label>
 
-          <div>
-            <label
-              class="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.1em] text-text-muted"
-            >
-              Default target for incoming syncs
-            </label>
+          <div class="px-4 py-3.5">
+            <label class="mf-label mb-1.5 block">Wallpaper target (apply &amp; incoming syncs)</label>
             <select
               v-model="defaultRemoteTarget"
-              class="w-full rounded-xl border border-border-subtle bg-surface-elevated px-3.5 py-2.5 text-sm text-text-primary focus:border-accent focus:outline-none"
+              class="w-full rounded-[8px] border border-border-subtle bg-surface-elevated px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none"
             >
-              <option value="both">All Monitors / Both Screens</option>
-              <option value="primary">Primary Monitor (Desktop)</option>
-              <option value="home">Home Screen (Android)</option>
-              <option value="lock">Lock Screen (Android)</option>
+              <option value="both">All monitors / Both screens</option>
+              <option value="primary">Primary monitor (Desktop)</option>
+              <option value="home">Home screen (Android)</option>
+              <option value="lock">Lock screen (Android)</option>
             </select>
           </div>
         </div>
       </section>
 
-      <!-- Multiple Wallpaper Registries -->
-      <section class="rounded-[24px] border border-border-subtle bg-surface p-5">
-        <div class="mb-4 flex items-center justify-between">
-          <h2 class="text-base font-semibold text-text-primary">
-            Registries ({{ registryUrls.length }})
-          </h2>
+      <!-- Registries hairline panel -->
+      <section class="overflow-hidden rounded-[12px] border border-border-subtle bg-surface">
+        <div class="flex items-center justify-between border-b border-border-subtle px-4 py-3">
+          <div>
+            <p class="mf-label">Sources · {{ store.items.length }} frames</p>
+            <h2 class="mt-0.5 font-display text-lg font-semibold text-text-primary">Registries</h2>
+          </div>
           <button
             type="button"
-            class="cursor-pointer text-xs font-semibold text-brand-blue hover:underline"
+            class="cursor-pointer rounded-[8px] border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs font-medium text-text-primary transition-colors duration-150 hover:border-accent hover:text-accent"
             @click="handleReloadRegistries"
           >
-            Reload All
+            Reload all
           </button>
         </div>
 
-        <div class="space-y-3">
+        <div
+          v-if="registryUrls.length === 0"
+          class="border-b border-border-subtle px-4 py-10 text-center text-xs text-text-secondary"
+        >
+          No registries configured. Add a link below.
+        </div>
+
+        <div v-else class="divide-y divide-border-subtle border-b border-border-subtle">
           <div
-            v-if="registryUrls.length === 0"
-            class="rounded-xl border border-border-subtle bg-surface-elevated px-3.5 py-6 text-center text-xs text-text-secondary"
+            v-for="url in registryUrls"
+            :key="url"
+            class="flex items-center justify-between gap-2 px-4 py-3"
           >
-            No registries configured. Add a link below and save.
-          </div>
-
-          <div v-else class="space-y-2">
-            <div
-              v-for="url in registryUrls"
-              :key="url"
-              class="flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface-elevated px-3 py-2.5"
-            >
-              <div class="min-w-0">
-                <p class="truncate font-mono text-xs text-text-primary">{{ url }}</p>
-                <p v-if="statusForUrl(url)?.error" class="truncate text-[11px] text-danger">
-                  {{ statusForUrl(url)?.error }}
-                </p>
-                <p v-else-if="statusForUrl(url)" class="text-[11px] text-text-muted">
-                  {{ statusForUrl(url)?.name }} · {{ statusForUrl(url)?.count }} items
-                </p>
-              </div>
-
-              <button
-                type="button"
-                aria-label="Remove registry"
-                class="shrink-0 cursor-pointer rounded-full border border-border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-danger transition-colors hover:bg-danger/10"
-                @click="removeRegistryUrl(url)"
-              >
-                Remove
-              </button>
+            <div class="min-w-0">
+              <p class="truncate font-mono text-xs text-text-primary">{{ url }}</p>
+              <p v-if="statusForUrl(url)?.error" class="truncate text-[11px] text-danger">
+                {{ statusForUrl(url)?.error }}
+              </p>
+              <p v-else-if="statusForUrl(url)" class="text-[11px] text-text-muted">
+                {{ statusForUrl(url)?.name }} · {{ statusForUrl(url)?.count }} items
+              </p>
             </div>
-          </div>
 
-          <!-- Add registry input -->
-          <div class="flex flex-col gap-2 pt-1 sm:flex-row">
+            <button
+              type="button"
+              aria-label="Remove registry"
+              class="shrink-0 cursor-pointer rounded-[8px] border border-border-subtle bg-surface-elevated px-2.5 py-1 text-[11px] font-medium text-danger transition-colors duration-150 hover:bg-danger hover:text-white"
+              @click="removeRegistryUrl(url)"
+            >
+              Remove
+            </button>
+          </div>
+        </div>
+
+        <div class="space-y-2.5 bg-surface-elevated p-4">
+          <div class="flex flex-col gap-2 sm:flex-row">
             <input
               v-model="newRegistryUrl"
               type="text"
-              placeholder="/registries/celebs.json or https://raw.githubusercontent.com/..."
-              class="w-full rounded-xl border border-border-subtle bg-surface-elevated px-3.5 py-2.5 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+              placeholder="/store/celebs.json, C:\wallpapers\reg.json, or https://..."
+              class="w-full rounded-[8px] border border-border-subtle bg-surface px-3 py-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
               @keyup.enter="addRegistryUrl"
             />
             <button
               type="button"
-              class="shrink-0 cursor-pointer rounded-xl border border-border-strong bg-surface-elevated px-4 py-2.5 text-xs font-semibold text-text-primary transition-colors hover:border-accent hover:bg-canvas-deep"
+              class="shrink-0 cursor-pointer rounded-[8px] bg-accent px-4 py-2 text-xs font-semibold text-white transition-opacity duration-150 hover:opacity-90"
               @click="addRegistryUrl"
             >
               Add
@@ -228,9 +267,9 @@ async function handleReloadRegistries() {
           </div>
 
           <p class="text-[11px] text-text-muted">
-            Only the default registry is loaded on startup. Additional registries (such as
-            <code>/registries/celebs.json</code>) are saved and loaded automatically when you add
-            their links.
+            Supports bundled paths (<code>/store/celebs.json</code>), remote HTTP(S) URLs, and local
+            JSON file paths (<code>C:\...\registry.json</code>,
+            <code>/storage/.../registry.json</code>, or <code>file://</code>).
           </p>
         </div>
       </section>

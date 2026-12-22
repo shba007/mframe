@@ -1,69 +1,167 @@
-import { useWebNotification, type UseWebNotificationOptions } from '@vueuse/core'
+import { ref } from 'vue'
+import { useIntervalFn, useTimeoutFn, useWebNotification } from '@vueuse/core'
+import type { ActiveWallpaperState, WallpaperProgress } from '@/types/app'
 
-export interface NotificationPayload {
-  title?: string
-  body?: string
-  icon?: string
-  dir?: 'auto' | 'ltr' | 'rtl'
-  lang?: string
-  tag?: string
+export type ToastType = 'ok' | 'error'
+
+export interface PinToastState {
+  pin: string
+  ttl: number
+}
+
+const toastMessage = ref<string | null>(null)
+const toastType = ref<ToastType>('ok')
+const syncToast = ref<ActiveWallpaperState | null>(null)
+const pinToast = ref<PinToastState | null>(null)
+const progressToast = ref<WallpaperProgress | null>(null)
+let lastNotifiedSyncTs = 0
+
+let timersInitialized = false
+let startProgressClearTimer = () => {}
+let stopProgressClearTimer = () => {}
+let startToastTimer = () => {}
+let stopToastTimer = () => {}
+let startSyncToastTimer = () => {}
+let stopSyncToastTimer = () => {}
+let pausePinCountdown = () => {}
+let resumePinCountdown = () => {}
+
+function ensureTimers() {
+  if (timersInitialized) return
+  timersInitialized = true
+
+  const progressTimer = useTimeoutFn(
+    () => {
+      progressToast.value = null
+    },
+    1100,
+    { immediate: false },
+  )
+  startProgressClearTimer = progressTimer.start
+  stopProgressClearTimer = progressTimer.stop
+
+  const messageTimer = useTimeoutFn(
+    () => {
+      toastMessage.value = null
+    },
+    3400,
+    { immediate: false },
+  )
+  startToastTimer = messageTimer.start
+  stopToastTimer = messageTimer.stop
+
+  const syncTimer = useTimeoutFn(
+    () => {
+      syncToast.value = null
+    },
+    4200,
+    { immediate: false },
+  )
+  startSyncToastTimer = syncTimer.start
+  stopSyncToastTimer = syncTimer.stop
+
+  const pinInterval = useIntervalFn(
+    () => {
+      if (!pinToast.value) {
+        pausePinCountdown()
+        return
+      }
+      if (pinToast.value.ttl <= 1) {
+        pinToast.value = null
+        pausePinCountdown()
+      } else {
+        pinToast.value = { ...pinToast.value, ttl: pinToast.value.ttl - 1 }
+      }
+    },
+    1000,
+    { immediate: false },
+  )
+  pausePinCountdown = pinInterval.pause
+  resumePinCountdown = pinInterval.resume
 }
 
 /**
- * Manages Web Notifications using VueUse useWebNotification.
+ * Centralized notification manager for MFrame's Dynamic Island toasts
+ * (status/error, peer sync, TOTP pairing code, background progress) and
+ * optional Web Notifications via VueUse.
  */
-export function useAppNotification(initialOptions: UseWebNotificationOptions = {}) {
-  const { isSupported, notification, show, close, onClick, onShow, onError, onClose } =
+export function useAppNotification() {
+  ensureTimers()
+
+  const { isSupported: webNotificationsSupported, show: showNativeWebNotification } =
     useWebNotification({
-      title: 'VueTemplate',
-      body: 'Notification enabled successfully!',
+      title: 'MFrame',
+      body: 'Wallpaper updated',
       icon: '/pwa/pwa-192x192.png',
       dir: 'auto',
       lang: 'en',
       renotify: true,
-      tag: 'vuetemplate-notification',
-      ...initialOptions,
+      tag: 'mframe-notification',
     })
 
-  const sendNotification = async (payload?: NotificationPayload) => {
-    if (!isSupported.value) {
-      console.warn('Web Notifications are not supported in this environment.')
-      return
-    }
+  function showToast(message: string, type: ToastType = 'ok') {
+    toastMessage.value = message
+    toastType.value = type
+    stopToastTimer()
+    startToastTimer()
+  }
 
-    if (typeof Notification !== 'undefined') {
-      if (Notification.permission === 'default') {
-        const permission = await Notification.requestPermission()
-        if (permission !== 'granted') {
-          console.warn('Notification permission was not granted:', permission)
-          return
-        }
-      }
+  function showSyncToast(state: ActiveWallpaperState) {
+    if (state.timestamp <= lastNotifiedSyncTs) return
+    lastNotifiedSyncTs = state.timestamp
+    syncToast.value = state
+    stopSyncToastTimer()
+    startSyncToastTimer()
+  }
 
-      if (Notification.permission === 'granted') {
-        if (payload) {
-          return new Notification(payload.title ?? 'VueTemplate', {
-            body: payload.body ?? 'Notification alert!',
-            icon: payload.icon ?? '/pwa/pwa-192x192.png',
-            dir: payload.dir ?? 'auto',
-            lang: payload.lang ?? 'en',
-            tag: payload.tag ?? 'vuetemplate-notification',
-          })
-        }
-        await show()
-      }
+  function markSyncSeen(timestamp: number) {
+    lastNotifiedSyncTs = Math.max(lastNotifiedSyncTs, timestamp)
+  }
+
+  function dismissSyncToast() {
+    stopSyncToastTimer()
+    syncToast.value = null
+  }
+
+  function showPinToast(pin: string, ttl: number) {
+    pinToast.value = { pin, ttl: Math.max(1, ttl) }
+    pausePinCountdown()
+    resumePinCountdown()
+  }
+
+  function dismissPinToast() {
+    pausePinCountdown()
+    pinToast.value = null
+  }
+
+  function updateProgressToast(progress: WallpaperProgress) {
+    progressToast.value = progress
+    stopProgressClearTimer()
+    if (progress.progress >= 100) {
+      startProgressClearTimer()
     }
   }
 
+  function clearProgressToast() {
+    stopProgressClearTimer()
+    progressToast.value = null
+  }
+
   return {
-    isSupported,
-    notification,
-    show,
-    close,
-    sendNotification,
-    onClick,
-    onShow,
-    onError,
-    onClose,
+    toastMessage,
+    toastType,
+    syncToast,
+    pinToast,
+    progressToast,
+    webNotificationsSupported,
+    showNativeWebNotification,
+    showToast,
+    showSyncToast,
+    markSyncSeen,
+    dismissSyncToast,
+    showPinToast,
+    dismissPinToast,
+    updateProgressToast,
+    clearProgressToast,
   }
 }

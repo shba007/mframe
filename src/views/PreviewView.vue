@@ -3,7 +3,14 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useClipboard } from '@vueuse/core'
 import { useWallpaperStore } from '@/stores/wallpaper'
+import { useAppNotification } from '@/composables/useAppNotification'
 import { extractPaletteFromImage } from '@/utils/extractPalette'
+import {
+  hasDualVariants,
+  isLocalFilePath,
+  resolveItemImageSrc,
+  resolveVariantUrl,
+} from '@/services/native'
 
 const props = defineProps<{
   id: string
@@ -11,12 +18,14 @@ const props = defineProps<{
 
 const router = useRouter()
 const store = useWallpaperStore()
+const notify = useAppNotification()
 const { copy, isSupported: clipboardSupported } = useClipboard({ legacy: true })
 
-const showTargets = ref(false)
 const syncToPeers = ref(true)
 const extractedPalette = ref<string[]>([])
 const realDimensions = ref<string | null>(null)
+const imageFailed = ref(false)
+const useCors = ref(true)
 const imgRef = ref<HTMLImageElement | null>(null)
 
 const item = computed(() => store.findById(props.id))
@@ -26,12 +35,17 @@ watch(
   () => {
     extractedPalette.value = []
     realDimensions.value = null
+    imageFailed.value = false
+    useCors.value = true
   },
 )
 
 const activeProgress = computed(() => {
-  const prog = store.progressToast
+  const prog = notify.progressToast.value
   if (!prog || !item.value) return null
+  if (prog.id) {
+    return prog.id === item.value.id ? prog : null
+  }
   return prog.title === item.value.title ? prog : null
 })
 
@@ -39,7 +53,7 @@ const applyButtonLabel = computed(() => {
   if (activeProgress.value) {
     return `${activeProgress.value.stage} · ${activeProgress.value.progress}%`
   }
-  return store.applying ? 'Applying...' : 'Set Wallpaper'
+  return store.applying ? 'Applying...' : 'Set wallpaper'
 })
 
 const displayPalette = computed<string[]>(() => {
@@ -58,42 +72,35 @@ const displayDimensions = computed(() => {
   return item.value?.dimensions ?? '—'
 })
 
-const isDesktop = computed(
-  () => store.platform === 'windows' || store.platform === 'macos' || store.platform === 'linux',
+const isActive = computed(() =>
+  Boolean(item.value && store.activeWallpaper?.item.id === item.value.id),
 )
 
-const applyOptions = computed(() =>
-  isDesktop.value
-    ? [
-        {
-          id: 'all',
-          label: 'All Monitors',
-          description: 'Fill every connected desktop display',
-        },
-        {
-          id: 'primary',
-          label: 'Primary Monitor',
-          description: 'Update only the main display',
-        },
-      ]
-    : [
-        {
-          id: 'home',
-          label: 'Home Screen',
-          description: 'Apply to app launcher backdrop',
-        },
-        {
-          id: 'lock',
-          label: 'Lock Screen',
-          description: 'Apply to device lock screen',
-        },
-        {
-          id: 'both',
-          label: 'Both Screens',
-          description: 'Update home and lock screens together',
-        },
-      ],
+const isLocalItem = computed(() =>
+  Boolean(item.value && isLocalFilePath(resolveVariantUrl(item.value, store.isDesktop))),
 )
+
+const isDual = computed(() => Boolean(item.value && hasDualVariants(item.value)))
+
+const defaultApplyTarget = computed(() => {
+  const configured = store.snapshot?.settings.defaultRemoteTarget
+  if (configured) return configured
+  return store.isDesktop ? 'all' : 'both'
+})
+
+function onImageError() {
+  if (useCors.value) {
+    // Some remote hosts omit CORS headers; retry without crossorigin so the image still displays.
+    useCors.value = false
+    return
+  }
+  imageFailed.value = true
+}
+
+function retryImage() {
+  useCors.value = true
+  imageFailed.value = false
+}
 
 function onImageLoad(event: Event) {
   const img = event.target as HTMLImageElement | null
@@ -111,9 +118,9 @@ async function copyHex(hex: string) {
   const upper = hex.toUpperCase()
   if (clipboardSupported.value) {
     await copy(hex)
-    store.showToast(`Copied ${upper}`)
+    notify.showToast(`Copied ${upper}`)
   } else {
-    store.showToast(upper)
+    notify.showToast(upper)
   }
 }
 
@@ -121,44 +128,60 @@ function goBack() {
   router.push({ name: 'collections' })
 }
 
-function toggleTargets() {
-  showTargets.value = !showTargets.value
-}
-
-async function handleApply(target: string) {
+async function handleApply() {
   if (!item.value) return
-  showTargets.value = false
-  await store.applyItem(item.value, target, syncToPeers.value)
+  await store.applyItem(item.value, defaultApplyTarget.value, syncToPeers.value)
 }
 </script>
 
 <template>
-  <main class="relative h-screen w-full overflow-hidden bg-canvas-deep">
+  <main class="relative flex h-screen w-full flex-col overflow-hidden bg-canvas-deep lg:flex-row">
     <template v-if="item">
-      <!-- Full-bleed Image Stage on all screen sizes -->
-      <div class="relative h-full w-full overflow-hidden bg-canvas-deep">
+      <!-- Picture stage (fills all available space on left on desktop, full viewport on mobile) -->
+      <div class="relative min-h-0 flex-1 overflow-hidden bg-black">
         <img
+          v-if="!imageFailed"
           ref="imgRef"
-          :src="item.url"
+          :key="`${item.id}-${useCors ? 'cors' : 'plain'}`"
+          :src="resolveItemImageSrc(item, store.isDesktop)"
           :alt="item.title"
-          crossorigin="anonymous"
+          :crossorigin="useCors ? 'anonymous' : undefined"
           class="h-full w-full object-cover"
           @load="onImageLoad"
+          @error="onImageError"
         />
+        <div
+          v-else
+          class="flex h-full w-full flex-col items-center justify-center bg-canvas-deep p-6 text-center text-text-muted"
+        >
+          <p class="font-display text-lg font-semibold text-text-primary">Image unavailable</p>
+          <p class="mt-1 text-xs">Check your connection or registry URL.</p>
+          <button
+            type="button"
+            class="mt-4 cursor-pointer rounded-[8px] border border-border-subtle bg-surface px-4 py-2 text-xs font-medium text-text-primary hover:border-accent"
+            @click="retryImage"
+          >
+            Retry
+          </button>
+        </div>
 
-        <!-- Top overlay bar -->
+        <!-- Minimal top-left back button + status chip -->
         <header
-          class="safe-pt pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-4 sm:px-6"
+          class="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-3 sm:px-4"
+          :style="{
+            paddingTop: 'calc(env(safe-area-inset-top, 0px) + var(--mf-titlebar-h) + 0.75rem)',
+          }"
         >
           <button
             type="button"
-            aria-label="Back to collections"
-            class="pointer-events-auto flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-black/75 text-white transition-colors hover:bg-black"
+            aria-label="Back to frames"
+            title="Back"
+            class="pointer-events-auto flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-black/70 text-white transition-colors duration-150 hover:border-accent hover:bg-accent"
             @click="goBack"
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
-              class="h-5 w-5"
+              class="h-4.5 w-4.5"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -170,169 +193,148 @@ async function handleApply(target: string) {
             </svg>
           </button>
 
-          <span
-            class="rounded-full border border-white/15 bg-black/75 px-4 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-white"
-          >
-            Preview
-          </span>
-
-          <div class="w-10" aria-hidden="true" />
+          <div class="flex items-center gap-1.5">
+            <span
+              v-if="isDual"
+              class="rounded-[6px] border border-white/15 bg-black/75 px-2.5 py-1 font-display text-[10px] font-semibold uppercase tracking-[0.08em] text-white"
+            >
+              DUAL · {{ store.isDesktop ? 'LANDSCAPE' : 'PORTRAIT' }}
+            </span>
+            <span
+              v-if="isActive"
+              class="rounded-[6px] bg-accent px-2.5 py-1 font-display text-[10px] font-semibold uppercase tracking-[0.08em] text-white"
+            >
+              ACTIVE
+            </span>
+          </div>
         </header>
       </div>
 
-      <!-- Details & Apply Card (always floating centered at the bottom) -->
-      <section
-        class="safe-bottom-float absolute inset-x-3 z-20 mx-auto max-h-[82vh] max-w-md overflow-y-auto rounded-[28px] border border-border-subtle bg-surface p-5 sm:inset-x-6"
+      <!-- Hairline-grid inspector panel: fixed right column on desktop, bottom floating card on mobile -->
+      <aside
+        class="safe-bottom-float absolute inset-x-3 z-20 mx-auto max-h-[78vh] max-w-md overflow-y-auto rounded-[16px] border border-border-subtle bg-surface lg:static lg:inset-auto lg:mx-0 lg:flex lg:h-full lg:max-h-none lg:w-[360px] lg:max-w-none lg:shrink-0 lg:flex-col lg:rounded-none lg:border-y-0 lg:border-r-0 lg:border-l"
       >
-        <div>
-          <div class="flex items-baseline justify-between gap-3">
-            <h2 class="truncate font-display text-xl font-semibold text-text-primary">
-              {{ item.title }}
-            </h2>
-            <span class="shrink-0 font-mono text-sm font-medium text-text-primary">
+        <div
+          class="hidden lg:block lg:shrink-0"
+          :style="{ height: 'var(--mf-titlebar-h)' }"
+          aria-hidden="true"
+        />
+
+        <!-- Title cell -->
+        <div class="border-b border-border-subtle p-4">
+          <p class="mf-label">Frame · {{ item.category }}</p>
+          <h1
+            class="mt-1 truncate font-display text-2xl font-semibold leading-tight text-text-primary"
+          >
+            {{ item.title }}
+          </h1>
+          <p class="mt-1 text-xs text-text-secondary">By {{ item.author }}</p>
+        </div>
+
+        <!-- 2-column condensed readout strip -->
+        <div class="grid grid-cols-2 border-b border-border-subtle">
+          <div class="border-r border-border-subtle p-4">
+            <p class="mf-label">Resolution</p>
+            <p class="mf-value mt-1.5 text-[24px] font-semibold uppercase">
               {{ item.resolution }}
-            </span>
+            </p>
           </div>
+          <div class="p-4">
+            <p class="mf-label">Dimensions</p>
+            <p class="mf-value mt-1.5 truncate text-[22px] font-semibold">
+              {{ displayDimensions }}
+            </p>
+          </div>
+        </div>
 
-          <p class="mt-1 text-[11px] font-medium uppercase tracking-[0.1em] text-text-muted">
-            BY {{ item.author }} · {{ item.category }}
-          </p>
+        <!-- Palette cell -->
+        <div class="border-b border-border-subtle p-4">
+          <p class="mf-label">Palette · Click to copy</p>
+          <div v-if="displayPalette.length > 0" class="mt-2.5 flex items-center gap-2">
+            <button
+              v-for="hex in displayPalette"
+              :key="hex"
+              type="button"
+              :title="`Copy ${hex.toUpperCase()}`"
+              :aria-label="`Copy color ${hex.toUpperCase()}`"
+              class="h-7 w-7 cursor-pointer rounded-full border border-border-strong transition-transform duration-150 hover:scale-110 active:scale-95"
+              :style="{ backgroundColor: hex }"
+              @click="copyHex(hex)"
+            />
+          </div>
+          <p v-else class="mt-2 text-xs text-text-muted">Palette unavailable</p>
+        </div>
 
-          <!-- Real registry tags -->
-          <div v-if="displayTags.length > 0" class="mt-3.5 flex flex-wrap gap-1.5">
+        <!-- Tags cell -->
+        <div v-if="displayTags.length > 0" class="border-b border-border-subtle p-4">
+          <p class="mf-label">Tags</p>
+          <div class="mt-2 flex flex-wrap gap-1.5">
             <span
               v-for="(tag, idx) in displayTags"
               :key="tag"
-              class="rounded-full border border-brand-blue/50 px-3 py-1 text-[11px] font-medium text-text-primary"
-              :class="idx === 0 ? 'bg-brand-blue-soft' : 'bg-surface'"
+              class="rounded-[6px] border px-2.5 py-1 text-[11px] font-medium"
+              :class="
+                idx === 0
+                  ? 'border-accent/50 bg-accent-bg text-accent-soft dark:text-accent-soft'
+                  : 'border-border-subtle bg-surface-elevated text-text-secondary'
+              "
             >
               {{ tag }}
             </span>
           </div>
-
-          <div class="my-4 h-px w-full bg-border-subtle" />
-
-          <!-- Real extracted / registry color swatches (click to copy hex) + real dimensions -->
-          <div class="flex items-center justify-between gap-3">
-            <div v-if="displayPalette.length > 0" class="flex items-center gap-2">
-              <button
-                v-for="hex in displayPalette"
-                :key="hex"
-                type="button"
-                :title="`Copy ${hex.toUpperCase()}`"
-                :aria-label="`Copy color ${hex.toUpperCase()}`"
-                class="h-7 w-7 cursor-pointer rounded-full border border-border-strong transition-transform hover:scale-110"
-                :style="{ backgroundColor: hex }"
-                @click="copyHex(hex)"
-              />
-            </div>
-            <span v-else class="text-[11px] text-text-muted">Palette unavailable</span>
-
-            <span class="font-mono text-xs font-medium text-text-secondary">
-              {{ displayDimensions }}
-            </span>
-          </div>
-
-          <!-- Per-apply target selector -->
-          <div class="expand-panel" :data-open="showTargets">
-            <div class="expand-inner">
-              <div class="mt-4 space-y-2 border-t border-border-subtle pt-4">
-                <p class="text-[11px] font-semibold uppercase tracking-[0.1em] text-text-muted">
-                  Apply Target ({{ store.platform }})
-                </p>
-
-                <button
-                  v-for="opt in applyOptions"
-                  :key="opt.id"
-                  type="button"
-                  :disabled="store.applying"
-                  class="flex w-full cursor-pointer items-center justify-between rounded-2xl border border-border-subtle bg-surface-elevated px-4 py-2.5 text-left transition-colors hover:border-accent hover:bg-canvas-deep disabled:opacity-50"
-                  @click="handleApply(opt.id)"
-                >
-                  <div>
-                    <p class="text-sm font-medium text-text-primary">{{ opt.label }}</p>
-                    <p class="text-[11px] text-text-secondary">{{ opt.description }}</p>
-                  </div>
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    class="h-4 w-4 text-text-secondary"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path d="m9 18 6-6-6-6" />
-                  </svg>
-                </button>
-
-                <label class="flex cursor-pointer items-center justify-between pt-1.5 text-xs">
-                  <span class="text-text-secondary">
-                    Sync to paired devices ({{ store.pairedCount }})
-                  </span>
-                  <input v-model="syncToPeers" type="checkbox" />
-                </label>
-              </div>
-            </div>
-          </div>
         </div>
 
-        <!-- Bottom primary CTA row -->
-        <div class="mt-5 flex items-center gap-2.5">
+        <!-- Sync toggle cell -->
+        <label
+          class="flex items-center justify-between border-b border-border-subtle p-4"
+          :class="isLocalItem ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'"
+        >
+          <div>
+            <p class="mf-label">Sync</p>
+            <p class="mt-1 text-xs text-text-primary">
+              {{
+                isLocalItem
+                  ? 'Local file (this device only)'
+                  : `Push to paired devices (${store.pairedCount})`
+              }}
+            </p>
+          </div>
+          <input v-model="syncToPeers" type="checkbox" :disabled="isLocalItem" />
+        </label>
+
+        <!-- Primary action cell pinned to bottom on desktop -->
+        <div class="mt-auto p-4">
           <button
             type="button"
             :disabled="store.applying || Boolean(activeProgress)"
-            class="relative h-12 flex-1 cursor-pointer overflow-hidden rounded-full bg-accent text-sm font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-95"
-            @click="toggleTargets"
+            class="relative h-11 w-full cursor-pointer overflow-hidden rounded-[8px] bg-accent text-xs font-semibold text-white transition-all duration-150 hover:opacity-90 active:scale-[0.99] disabled:opacity-95"
+            @click="handleApply"
           >
             <span
               v-if="activeProgress"
               aria-hidden="true"
-              class="absolute inset-y-0 left-0 bg-brand-blue transition-[width] duration-300 ease-out"
+              class="absolute inset-y-0 left-0 bg-white/25 transition-[width] duration-300 ease-out"
               :style="{ width: `${Math.min(100, Math.max(4, activeProgress.progress))}%` }"
             />
-            <span class="relative z-10 px-3" :class="activeProgress ? 'text-white' : ''">
+            <span class="relative z-10 px-3">
               {{ applyButtonLabel }}
             </span>
           </button>
-
-          <button
-            type="button"
-            aria-label="Toggle apply options"
-            class="flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-accent-ink transition-opacity hover:opacity-90"
-            @click="toggleTargets"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              class="h-4.5 w-4.5 transition-transform"
-              :class="showTargets ? 'rotate-180' : ''"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M7 7l10 10" />
-              <path d="M17 7v10H7" />
-            </svg>
-          </button>
         </div>
-      </section>
+      </aside>
     </template>
 
-    <div
-      v-else
-      class="col-span-full flex min-h-screen flex-col items-center justify-center px-6 text-center"
-    >
-      <p class="font-display text-sm font-semibold text-text-primary">Wallpaper not found</p>
+    <div v-else class="flex flex-1 flex-col items-center justify-center px-6 text-center">
+      <p class="font-display text-xl font-semibold text-text-primary">Wallpaper not found</p>
+      <p class="mt-1 text-xs text-text-secondary">
+        It may have been removed from your active registry.
+      </p>
       <button
         type="button"
-        class="mt-4 cursor-pointer rounded-full bg-accent px-5 py-2.5 text-xs font-semibold text-accent-ink"
+        class="mt-5 cursor-pointer rounded-[8px] bg-accent px-5 py-2.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
         @click="goBack"
       >
-        Back to Collections
+        Back to frames
       </button>
     </div>
   </main>

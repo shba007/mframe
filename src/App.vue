@@ -5,38 +5,41 @@ import { useClipboard } from '@vueuse/core'
 import BottomDock from '@/components/BottomDock.vue'
 import WindowTitlebar from '@/components/WindowTitlebar.vue'
 import { useWallpaperStore } from '@/stores/wallpaper'
-import { initThemeMode } from '@/composables/useThemeMode'
+import { initDarkMode } from '@/composables/useDarkMode'
+import { useAppNotification } from '@/composables/useAppNotification'
 import { useAppUpdater } from '@/composables/useAppUpdater'
+import { resolveItemImageSrc } from '@/services/native'
 
 const route = useRoute()
 const router = useRouter()
 const store = useWallpaperStore()
+const notify = useAppNotification()
 const updater = useAppUpdater({ checkOnStartup: true })
 const { copy, isSupported: clipboardSupported } = useClipboard({ legacy: true })
 
-initThemeMode()
+initDarkMode()
 
 onMounted(() => {
   void store.init()
 })
 
 function openSyncedWallpaper() {
-  const synced = store.syncToast
+  const synced = notify.syncToast.value
   if (!synced) return
-  store.dismissSyncToast()
+  notify.dismissSyncToast()
   if (store.findById(synced.item.id)) {
     void router.push({ name: 'preview', params: { id: synced.item.id } })
   }
 }
 
 async function copyPinToast() {
-  const active = store.pinToast
+  const active = notify.pinToast.value
   if (!active) return
   if (clipboardSupported.value) {
     await copy(active.pin)
   }
-  store.dismissPinToast()
-  store.showToast(`Copied pairing code`)
+  notify.dismissPinToast()
+  notify.showToast(`Copied pairing code`)
 }
 
 function formatPin(pin: string) {
@@ -73,9 +76,9 @@ function formatPin(pin: string) {
       leave-to-class="scale-75 -translate-y-4 opacity-0"
     >
       <div
-        v-if="store.progressToast && route.name !== 'preview'"
+        v-if="notify.progressToast.value && route.name !== 'preview'"
         role="status"
-        class="fixed left-1/2 z-50 flex w-fit max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-3 rounded-full border border-white/12 bg-[#0d0d0f] py-1.5 pr-4 pl-1.5 text-white shadow-[0_10px_30px_rgba(0,0,0,0.4)]"
+        class="fixed left-1/2 z-50 flex w-fit max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-3 rounded-full border border-[#20202a] bg-[#0b0b0f] py-1.5 pr-4 pl-1.5 text-white shadow-[0_10px_30px_rgba(0,0,0,0.45)]"
         :style="{ top: 'calc(env(safe-area-inset-top, 0px) + var(--mf-titlebar-h) + 0.65rem)' }"
       >
         <div class="relative flex h-9 w-9 shrink-0 items-center justify-center">
@@ -93,27 +96,27 @@ function formatPin(pin: string) {
               cy="18"
               r="14.5"
               fill="none"
-              stroke="#3b82f6"
+              stroke="#7c5cff"
               stroke-width="3"
               stroke-linecap="round"
               :stroke-dasharray="91.1"
               :stroke-dashoffset="
-                91.1 * (1 - Math.min(100, Math.max(0, store.progressToast.progress)) / 100)
+                91.1 * (1 - Math.min(100, Math.max(0, notify.progressToast.value.progress)) / 100)
               "
               class="transition-[stroke-dashoffset] duration-300 ease-out"
             />
           </svg>
           <span class="absolute font-mono text-[9px] font-semibold text-white">
-            {{ store.progressToast.progress }}
+            {{ notify.progressToast.value.progress }}
           </span>
         </div>
 
         <div class="min-w-0">
           <p class="truncate font-display text-xs font-semibold leading-tight text-white">
-            {{ store.progressToast.title }}
+            {{ notify.progressToast.value.title }}
           </p>
           <p class="mt-0.5 truncate text-[10px] font-medium text-white/60">
-            {{ store.progressToast.stage }}
+            {{ notify.progressToast.value.stage }}
           </p>
         </div>
       </div>
@@ -132,12 +135,12 @@ function formatPin(pin: string) {
         v-if="
           updater.showToast.value &&
           updater.isReadyToInstall.value &&
-          !(store.progressToast && route.name !== 'preview') &&
-          !store.syncToast &&
-          !store.pinToast
+          !(notify.progressToast.value && route.name !== 'preview') &&
+          !notify.syncToast.value &&
+          !notify.pinToast.value
         "
         role="status"
-        class="fixed left-1/2 z-50 flex w-fit max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-3 rounded-full border border-white/12 bg-[#0d0d0f] py-1.5 pr-1.5 pl-4 text-white shadow-[0_10px_30px_rgba(0,0,0,0.4)]"
+        class="fixed left-1/2 z-50 flex w-fit max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-3 rounded-full border border-[#20202a] bg-[#0b0b0f] py-1.5 pr-1.5 pl-4 text-white shadow-[0_10px_30px_rgba(0,0,0,0.45)]"
         :style="{ top: 'calc(env(safe-area-inset-top, 0px) + var(--mf-titlebar-h) + 0.65rem)' }"
       >
         <div class="min-w-0">
@@ -160,7 +163,7 @@ function formatPin(pin: string) {
         <button
           type="button"
           :disabled="updater.isApplying.value"
-          class="shrink-0 cursor-pointer rounded-full bg-brand-blue px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+          class="shrink-0 cursor-pointer rounded-full bg-accent px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
           @click="updater.applyUpdate()"
         >
           {{ updater.isApplying.value ? 'Applying...' : 'Apply' }}
@@ -178,30 +181,31 @@ function formatPin(pin: string) {
       leave-to-class="scale-75 -translate-y-4 opacity-0"
     >
       <button
-        v-if="store.syncToast && !store.progressToast"
+        v-if="notify.syncToast.value && !notify.progressToast.value"
         type="button"
         role="status"
-        class="fixed left-1/2 z-50 flex w-fit max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 cursor-pointer items-center gap-2.5 rounded-full border border-white/12 bg-[#0d0d0f] py-1.5 pr-2 pl-1.5 text-left text-white shadow-[0_10px_30px_rgba(0,0,0,0.38)] transition-transform active:scale-95"
+        class="fixed left-1/2 z-50 flex w-fit max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 cursor-pointer items-center gap-2.5 rounded-full border border-[#20202a] bg-[#0b0b0f] py-1.5 pr-2 pl-1.5 text-left text-white shadow-[0_10px_30px_rgba(0,0,0,0.45)] transition-transform active:scale-95"
         :style="{ top: 'calc(env(safe-area-inset-top, 0px) + var(--mf-titlebar-h) + 0.65rem)' }"
         @click="openSyncedWallpaper"
       >
         <img
-          :src="store.syncToast.item.url"
-          :alt="store.syncToast.item.title"
+          :src="resolveItemImageSrc(notify.syncToast.value.item, store.isDesktop)"
+          :alt="notify.syncToast.value.item.title"
           class="h-8 w-8 shrink-0 rounded-full border border-white/15 object-cover"
         />
         <div class="min-w-0 flex-1 pr-1">
           <p class="truncate font-display text-xs font-semibold leading-tight text-white">
-            {{ store.syncToast.item.title }}
+            {{ notify.syncToast.value.item.title }}
           </p>
           <p
             class="mt-0.5 truncate text-[10px] font-medium uppercase tracking-[0.07em] text-white/60"
           >
-            {{ store.syncToast.sourceDeviceName }} · {{ store.syncToast.item.resolution }}
+            {{ notify.syncToast.value.sourceDeviceName }} ·
+            {{ notify.syncToast.value.item.resolution }}
           </p>
         </div>
         <span
-          class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-blue text-white"
+          class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-white"
           aria-hidden="true"
         >
           <svg
@@ -233,23 +237,23 @@ function formatPin(pin: string) {
       leave-to-class="scale-75 -translate-y-4 opacity-0"
     >
       <button
-        v-if="store.pinToast && !store.syncToast && !store.progressToast"
+        v-if="notify.pinToast.value && !notify.syncToast.value && !notify.progressToast.value"
         type="button"
         role="status"
-        class="fixed left-1/2 z-50 flex w-fit max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 cursor-pointer items-center gap-3 rounded-full border border-white/12 bg-[#0d0d0f] py-1.5 pr-2 pl-4 text-left text-white shadow-[0_10px_30px_rgba(0,0,0,0.38)] transition-transform active:scale-95"
+        class="fixed left-1/2 z-50 flex w-fit max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 cursor-pointer items-center gap-3 rounded-full border border-[#20202a] bg-[#0b0b0f] py-1.5 pr-2 pl-4 text-left text-white shadow-[0_10px_30px_rgba(0,0,0,0.45)] transition-transform active:scale-95"
         :style="{ top: 'calc(env(safe-area-inset-top, 0px) + var(--mf-titlebar-h) + 0.65rem)' }"
         @click="copyPinToast"
       >
         <div class="min-w-0">
           <p class="font-mono text-sm font-semibold leading-tight tracking-[0.18em] text-white">
-            {{ formatPin(store.pinToast.pin) }}
+            {{ formatPin(notify.pinToast.value.pin) }}
           </p>
           <p class="mt-0.5 text-[10px] font-medium uppercase tracking-[0.08em] text-white/60">
-            TOTP · {{ store.pinToast.ttl }}s left · Tap to copy
+            TOTP · {{ notify.pinToast.value.ttl }}s left · Tap to copy
           </p>
         </div>
         <span
-          class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-blue text-white"
+          class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-white"
           aria-hidden="true"
         >
           <svg
@@ -279,17 +283,23 @@ function formatPin(pin: string) {
       leave-to-class="scale-75 -translate-y-4 opacity-0"
     >
       <div
-        v-if="store.toastMessage && !store.syncToast && !store.pinToast && !store.progressToast"
+        v-if="
+          notify.toastMessage.value &&
+          !notify.syncToast.value &&
+          !notify.pinToast.value &&
+          !notify.progressToast.value &&
+          !(updater.showToast.value && updater.isReadyToInstall.value)
+        "
         role="status"
         class="fixed left-1/2 z-50 max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 break-words rounded-full border px-4 py-2 text-center text-xs font-medium leading-snug shadow-[0_10px_28px_rgba(0,0,0,0.32)]"
         :style="{ top: 'calc(env(safe-area-inset-top, 0px) + var(--mf-titlebar-h) + 0.65rem)' }"
         :class="
-          store.toastType === 'error'
-            ? 'border-danger/60 bg-[#0d0d0f] text-danger'
-            : 'border-white/12 bg-[#0d0d0f] text-white'
+          notify.toastType.value === 'error'
+            ? 'border-danger/60 bg-[#0b0b0f] text-red-200'
+            : 'border-[#20202a] bg-[#0b0b0f] text-white'
         "
       >
-        {{ store.toastMessage }}
+        {{ notify.toastMessage.value }}
       </div>
     </Transition>
   </div>

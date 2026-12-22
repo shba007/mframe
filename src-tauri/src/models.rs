@@ -1,5 +1,14 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallpaperVariants {
+    #[serde(default)]
+    pub landscape: Option<String>,
+    #[serde(default)]
+    pub portrait: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WallpaperItem {
@@ -10,6 +19,10 @@ pub struct WallpaperItem {
     pub category: String,
     pub url: String,
     #[serde(default)]
+    pub orientation: Option<String>,
+    #[serde(default)]
+    pub variants: Option<WallpaperVariants>,
+    #[serde(default)]
     pub dimensions: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -17,6 +30,24 @@ pub struct WallpaperItem {
     pub palette: Vec<String>,
     #[serde(default)]
     pub sha256: Option<String>,
+}
+
+impl WallpaperItem {
+    /// Picks the best image URL for the given OS platform (`android`/`ios` → portrait,
+    /// desktop → landscape), falling back to `self.url`.
+    pub fn resolve_url_for_platform(&self, platform: &str) -> &str {
+        if let Some(variants) = &self.variants {
+            let preferred = if matches!(platform, "android" | "ios") {
+                variants.portrait.as_deref()
+            } else {
+                variants.landscape.as_deref()
+            };
+            if let Some(url) = preferred.map(str::trim).filter(|s| !s.is_empty()) {
+                return url;
+            }
+        }
+        self.url.as_str()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,7 +110,7 @@ pub struct AppSettings {
 }
 
 fn default_registry_urls() -> Vec<String> {
-    vec!["/registries/curated.json".to_string()]
+    vec!["/store/curated.json".to_string()]
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,6 +126,7 @@ pub struct PersistedState {
 pub struct AppSnapshot {
     pub settings: AppSettings,
     pub platform: String,
+    pub host: String,
     pub port: u16,
     pub pairing_pin: String,
     pub pairing_pin_ttl: u64,
@@ -140,6 +172,8 @@ pub struct StateResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WallpaperProgress {
+    #[serde(default)]
+    pub id: Option<String>,
     pub title: String,
     pub stage: String,
     pub progress: u8,

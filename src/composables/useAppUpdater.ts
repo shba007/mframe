@@ -1,9 +1,10 @@
-import { ref, onMounted } from 'vue'
+import { ref, watch } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { isTauriRuntime } from '@/services/native'
 import { useWallpaperStore } from '@/stores/wallpaper'
+import { useAppNotification } from '@/composables/useAppNotification'
 
 const PENDING_UPDATE_KEY = 'mframe-pending-update-version'
 
@@ -13,6 +14,7 @@ export interface UseAppUpdaterOptions {
 
 export function useAppUpdater(options: UseAppUpdaterOptions = { checkOnStartup: true }) {
   const store = useWallpaperStore()
+  const notify = useAppNotification()
   const pendingVersion = useLocalStorage<string | null>(PENDING_UPDATE_KEY, null)
 
   const isChecking = ref(false)
@@ -25,9 +27,7 @@ export function useAppUpdater(options: UseAppUpdaterOptions = { checkOnStartup: 
   const pendingUpdate = ref<Update | null>(null)
   const version = ref<string | null>(null)
 
-  const isDesktopNative = () =>
-    isTauriRuntime() &&
-    (store.platform === 'windows' || store.platform === 'macos' || store.platform === 'linux')
+  const isDesktopNative = () => isTauriRuntime() && store.isDesktop
 
   const applyUpdate = async () => {
     if (!pendingUpdate.value || isApplying.value) return
@@ -39,7 +39,9 @@ export function useAppUpdater(options: UseAppUpdaterOptions = { checkOnStartup: 
       pendingVersion.value = null
       await relaunch()
     } catch (err) {
-      error.value = err instanceof Error ? err.message : String(err)
+      const msg = err instanceof Error ? err.message : String(err)
+      error.value = msg
+      notify.showToast(`Update failed: ${msg}`, 'error')
       isApplying.value = false
     }
   }
@@ -68,16 +70,7 @@ export function useAppUpdater(options: UseAppUpdaterOptions = { checkOnStartup: 
       pendingUpdate.value = update
       version.value = update.version
 
-      // If the user ignored this update on a previous session, apply it before continuing.
-      if (pendingVersion.value === update.version) {
-        isApplying.value = true
-        await update.downloadAndInstall()
-        pendingVersion.value = null
-        await relaunch()
-        return
-      }
-
-      // Otherwise silently download in the background, then prompt with Apply button.
+      // Download silently in the background, then prompt the user with Apply / Later.
       isDownloading.value = true
       progress.value = 0
 
@@ -113,9 +106,18 @@ export function useAppUpdater(options: UseAppUpdaterOptions = { checkOnStartup: 
   }
 
   if (options.checkOnStartup) {
-    onMounted(() => {
-      void checkAndAutoDownload()
-    })
+    // Wait until native snapshot resolves so Android never invokes desktop updater.
+    const stop = watch(
+      () => store.isPlatformLoaded,
+      (loaded) => {
+        if (!loaded) return
+        stop()
+        if (isDesktopNative()) {
+          void checkAndAutoDownload()
+        }
+      },
+      { immediate: true },
+    )
   }
 
   return {

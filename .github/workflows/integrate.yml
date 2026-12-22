@@ -36,11 +36,11 @@ jobs:
       - name: ⚙️ Build Artifact
         run: bun run build
 
-      # - name: ✅ Test Code
-      #   run: bun run test
+      - name: ✅ Test Code
+        run: bun run test:unit
 
       - name: 🧹 Lint Code
-        run: bun run lint || echo "Linting failed, but continuing"
+        run: bun run lint
 
       - name: 🧼 Format Code
         run: bun run format
@@ -56,9 +56,11 @@ jobs:
           rm -f CHANGELOG.md
           bunx changelogen@latest --bump
           CHLOG=$(cat CHANGELOG.md)
-          echo -e "CHANGELOG_CONTENT<<EOF\n${CHLOG}\nEOF" >> $GITHUB_ENV
-          git reset --hard
-          bunx changelogen@latest --bump
+          {
+            echo "CHANGELOG_CONTENT<<EOF"
+            echo "${CHLOG}"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
 
       - name: 🔀 Create or Update Pull Request
         uses: peter-evans/create-pull-request@v8

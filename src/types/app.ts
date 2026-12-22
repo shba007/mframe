@@ -1,3 +1,10 @@
+export type WallpaperOrientation = 'landscape' | 'portrait' | 'universal'
+
+export interface WallpaperVariants {
+  landscape?: string | null
+  portrait?: string | null
+}
+
 export interface WallpaperItem {
   id: string
   title: string
@@ -5,6 +12,8 @@ export interface WallpaperItem {
   resolution: string
   category: string
   url: string
+  orientation?: WallpaperOrientation | null
+  variants?: WallpaperVariants | null
   dimensions?: string | null
   tags?: string[]
   palette?: string[]
@@ -56,6 +65,7 @@ export interface RegistryStatus {
 export interface AppSnapshot {
   settings: AppSettings
   platform: string
+  host: string
   port: number
   pairingPin: string
   pairingPinTtl: number
@@ -64,6 +74,7 @@ export interface AppSnapshot {
 }
 
 export interface WallpaperProgress {
+  id?: string | null
   title: string
   stage: string
   progress: number

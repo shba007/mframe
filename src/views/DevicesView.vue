@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import QrPairPanel from '@/components/QrPairPanel.vue'
 import { useWallpaperStore } from '@/stores/wallpaper'
+import { useAppNotification } from '@/composables/useAppNotification'
 
 const store = useWallpaperStore()
+const notify = useAppNotification()
 
 const manualHost = ref('')
 const manualPort = ref(47831)
@@ -12,118 +15,139 @@ const showManualPair = ref(false)
 const pairingPeerId = ref<string | null>(null)
 const peerPinInput = ref('')
 
+const hostAddress = computed(() => {
+  const snap = store.snapshot
+  if (!snap) return '—'
+  return `${snap.host || '127.0.0.1'}:${snap.port}`
+})
+
+function isValidPin(pin: string): boolean {
+  return /^\d{6}$/.test(pin.trim())
+}
+
 async function handlePairManual() {
-  if (!manualHost.value.trim() || !manualPin.value.trim()) {
-    store.showToast('Enter host IP and 6-digit pairing PIN.', 'error')
+  const host = manualHost.value.trim()
+  const port = Number(manualPort.value)
+  const pin = manualPin.value.trim()
+  if (!host || !isValidPin(pin)) {
+    notify.showToast('Enter a host IP and 6-digit pairing code.', 'error')
     return
   }
-  await store.pair(manualHost.value, manualPort.value, manualPin.value)
-  manualPin.value = ''
-  showManualPair.value = false
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    notify.showToast('Enter a valid port between 1 and 65535.', 'error')
+    return
+  }
+  const ok = await store.pair(host, port, pin)
+  if (ok) {
+    manualPin.value = ''
+    showManualPair.value = false
+  }
 }
 
 function toggleManualPair() {
   showManualPair.value = !showManualPair.value
   if (showManualPair.value) {
     pairingPeerId.value = null
+    peerPinInput.value = ''
+  }
+}
+
+function togglePeerPair(deviceId: string) {
+  if (pairingPeerId.value === deviceId) {
+    pairingPeerId.value = null
+    peerPinInput.value = ''
+  } else {
+    pairingPeerId.value = deviceId
+    peerPinInput.value = ''
+    showManualPair.value = false
   }
 }
 
 async function handlePairDiscovered(host: string, port: number) {
-  if (!peerPinInput.value.trim()) {
-    store.showToast('Enter the 6-digit PIN shown on that device.', 'error')
+  const pin = peerPinInput.value.trim()
+  if (!isValidPin(pin)) {
+    notify.showToast('Enter the 6-digit code shown on that device.', 'error')
     return
   }
-  await store.pair(host, port, peerPinInput.value)
-  pairingPeerId.value = null
-  peerPinInput.value = ''
+  const ok = await store.pair(host, port, pin)
+  if (ok) {
+    pairingPeerId.value = null
+    peerPinInput.value = ''
+  }
 }
 </script>
 
 <template>
-  <main class="safe-pt safe-pb mx-auto min-h-screen w-full max-w-5xl px-4 sm:px-6 lg:px-8">
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start lg:gap-5">
-      <!-- One-Time TOTP Pairing -->
-      <section class="rounded-[24px] border border-border-subtle bg-surface p-5">
-        <div class="flex flex-wrap items-start justify-between gap-4">
-          <div class="min-w-0">
-            <p class="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-muted">
-              One-Time Pairing Code
-            </p>
-            <h2 class="mt-1 text-base font-semibold text-text-primary">TOTP Verification</h2>
-          </div>
+  <main
+    class="safe-pt safe-pb mx-auto min-h-screen w-full max-w-5xl space-y-3 px-3 sm:px-5 lg:px-6"
+  >
+    <!-- Top 4-cell hairline status strip -->
+    <section
+      class="grid grid-cols-2 overflow-hidden rounded-[12px] border border-border-subtle bg-surface sm:grid-cols-4"
+    >
+      <div class="border-b border-r border-border-subtle p-3.5 sm:border-b-0">
+        <p class="mf-label">LAN Address</p>
+        <p class="mf-value mt-1 truncate text-base font-semibold">{{ hostAddress }}</p>
+      </div>
+      <div class="border-b border-border-subtle p-3.5 sm:border-b-0 sm:border-r">
+        <p class="mf-label">Paired</p>
+        <p class="mf-value mt-1 text-2xl font-semibold">{{ store.pairedCount }}</p>
+      </div>
+      <div class="border-r border-border-subtle p-3.5">
+        <p class="mf-label">Online</p>
+        <p class="mf-value mt-1 flex items-center gap-2 text-2xl font-semibold">
+          <span>{{ store.onlineCount }}</span>
           <span
-            class="shrink-0 rounded-full border border-brand-blue/40 bg-brand-blue-soft px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-brand-blue"
-          >
-            30s
-          </span>
-        </div>
-
-        <p class="mt-2.5 text-xs text-text-secondary">
-          Your 6-digit pairing code rotates automatically every 30 seconds and appears only in the
-          top notification pill when requested.
+            v-if="store.onlineCount > 0"
+            class="h-2 w-2 rounded-full bg-success"
+            aria-hidden="true"
+          />
         </p>
+      </div>
+      <div class="flex items-center justify-end p-3.5">
+        <button
+          type="button"
+          class="w-full cursor-pointer rounded-[8px] border border-border-subtle bg-surface-elevated px-4 py-2 text-xs font-semibold text-text-primary transition-colors duration-150 hover:border-accent hover:text-accent active:scale-[0.99] sm:w-auto"
+          @click="store.triggerSync()"
+        >
+          Sync now
+        </button>
+      </div>
+    </section>
 
-        <div class="mt-4 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            class="cursor-pointer rounded-full bg-accent px-5 py-2.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
-            @click="store.revealPin()"
-          >
-            Show Code
-          </button>
-          <button
-            type="button"
-            class="cursor-pointer rounded-full border border-border-strong bg-surface-elevated px-4 py-2.5 text-xs font-semibold text-text-primary transition-colors hover:border-accent hover:bg-canvas-deep"
-            @click="store.rotatePin()"
-          >
-            New Secret
-          </button>
-        </div>
-      </section>
+    <div class="grid grid-cols-1 gap-3 lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start">
+      <!-- Primary: QR Code Pairing -->
+      <QrPairPanel />
 
-      <!-- Discovered & Paired LAN Devices -->
-      <section class="rounded-[24px] border border-border-subtle bg-surface p-5">
-        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 class="text-base font-semibold text-text-primary">LAN Devices</h2>
-            <p class="text-[11px] font-medium uppercase tracking-wider text-text-muted">
-              Port {{ store.snapshot?.port ?? 47831 }} · {{ store.pairedCount }} paired ·
-              {{ store.onlineCount }} online
-            </p>
-          </div>
-          <button
-            type="button"
-            class="shrink-0 cursor-pointer rounded-full bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
-            @click="store.triggerSync()"
-          >
-            Sync Now
-          </button>
+      <!-- Discovered & Paired LAN Devices (OTP Fallback) -->
+      <section class="overflow-hidden rounded-[12px] border border-border-subtle bg-surface">
+        <div class="border-b border-border-subtle px-4 py-3">
+          <p class="mf-label">Local Network</p>
+          <h2 class="mt-0.5 font-display text-lg font-semibold text-text-primary">LAN Devices</h2>
         </div>
 
         <div
           v-if="!store.snapshot?.peers.length"
-          class="rounded-2xl border border-border-subtle bg-surface-elevated px-4 py-10 text-center text-xs text-text-secondary"
+          class="flex flex-col items-center justify-center border-b border-border-subtle px-4 py-12 text-center"
         >
-          No other devices discovered on this network yet.
+          <p class="font-display text-base font-semibold text-text-primary">No devices found yet</p>
+          <p class="mt-1 max-w-xs text-xs text-text-secondary">
+            Open MFrame on another device on the same Wi-Fi, or scan its QR code.
+          </p>
         </div>
 
-        <div v-else class="space-y-2.5">
-          <div
-            v-for="peer in store.snapshot.peers"
-            :key="peer.deviceId"
-            class="rounded-2xl border border-border-subtle bg-surface-elevated p-3.5"
-          >
+        <div v-else class="divide-y divide-border-subtle border-b border-border-subtle">
+          <div v-for="peer in store.snapshot.peers" :key="peer.deviceId" class="px-4 py-3.5">
             <div class="flex items-center justify-between gap-3">
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <span
                     class="h-2 w-2 shrink-0 rounded-full"
-                    :class="peer.online ? 'bg-success' : 'bg-text-muted'"
+                    :class="peer.online ? 'bg-success' : 'bg-dim'"
                   />
-                  <p class="truncate text-sm font-semibold text-text-primary">{{ peer.name }}</p>
+                  <p class="truncate text-sm font-medium text-text-primary">{{ peer.name }}</p>
                   <span
-                    class="shrink-0 rounded-full border border-border-subtle bg-surface px-2 py-0.5 text-[10px] font-medium uppercase text-text-secondary"
+                    class="shrink-0 rounded-[5px] border border-border-subtle bg-surface-elevated px-1.5 py-0.5 font-display text-[9px] font-semibold uppercase tracking-[0.08em] text-text-muted"
                   >
                     {{ peer.platform }}
                   </span>
@@ -136,7 +160,7 @@ async function handlePairDiscovered(host: string, port: number) {
               <button
                 v-if="peer.paired"
                 type="button"
-                class="shrink-0 cursor-pointer rounded-full border border-danger/40 bg-surface px-3.5 py-1.5 text-xs font-medium text-danger transition-colors hover:bg-danger/10"
+                class="shrink-0 cursor-pointer rounded-[8px] border border-danger/40 bg-surface-elevated px-3 py-1.5 text-xs font-medium text-danger transition-colors duration-150 hover:bg-danger hover:text-white"
                 @click="store.unpair(peer.deviceId)"
               >
                 Unpair
@@ -144,37 +168,40 @@ async function handlePairDiscovered(host: string, port: number) {
               <button
                 v-else
                 type="button"
-                class="shrink-0 cursor-pointer rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
-                @click="pairingPeerId = pairingPeerId === peer.deviceId ? null : peer.deviceId"
+                class="shrink-0 cursor-pointer rounded-[8px] bg-accent px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity duration-150 hover:opacity-90"
+                @click="togglePeerPair(peer.deviceId)"
               >
                 Pair
               </button>
             </div>
 
-            <div
-              v-if="!peer.paired && pairingPeerId === peer.deviceId"
-              class="mt-3 flex items-center gap-2 border-t border-border-subtle pt-3"
-            >
-              <input
-                v-model="peerPinInput"
-                type="text"
-                maxlength="6"
-                placeholder="6-digit PIN"
-                class="w-full rounded-xl border border-border-subtle bg-surface px-3 py-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
-              />
-              <button
-                type="button"
-                class="shrink-0 cursor-pointer rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-ink"
-                @click="handlePairDiscovered(peer.host, peer.port)"
-              >
-                Connect
-              </button>
+            <div class="expand-panel" :data-open="!peer.paired && pairingPeerId === peer.deviceId">
+              <div class="expand-inner">
+                <div class="mt-3 flex items-center gap-2 border-t border-border-subtle pt-3">
+                  <input
+                    v-model="peerPinInput"
+                    type="text"
+                    inputmode="numeric"
+                    maxlength="6"
+                    placeholder="6-digit OTP"
+                    class="w-full rounded-[8px] border border-border-subtle bg-surface-elevated px-3 py-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+                    @keyup.enter="handlePairDiscovered(peer.host, peer.port)"
+                  />
+                  <button
+                    type="button"
+                    class="shrink-0 cursor-pointer rounded-[8px] bg-accent px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                    @click="handlePairDiscovered(peer.host, peer.port)"
+                  >
+                    Connect
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
-        <!-- "Other" row to reveal manual IP pairing -->
-        <div class="mt-2.5 rounded-2xl border border-border-subtle bg-surface-elevated p-3.5">
+        <!-- "Other" manual IP + OTP fallback row -->
+        <div class="bg-surface-elevated px-4 py-3.5">
           <button
             type="button"
             class="flex w-full cursor-pointer items-center justify-between gap-3 text-left"
@@ -182,14 +209,12 @@ async function handlePairDiscovered(host: string, port: number) {
             @click="toggleManualPair"
           >
             <div class="min-w-0">
-              <p class="text-sm font-semibold text-text-primary">Other</p>
-              <p class="mt-0.5 text-[11px] text-text-secondary">
-                Pair manually using a device IP address and PIN
-              </p>
+              <p class="mf-label">Manual Fallback</p>
+              <p class="mt-0.5 text-sm font-medium text-text-primary">Other (IP + 6-digit OTP)</p>
             </div>
             <span
-              class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border-strong bg-surface text-text-primary transition-transform"
-              :class="showManualPair ? 'rotate-180' : ''"
+              class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-border-subtle bg-surface text-text-secondary transition-transform duration-150"
+              :class="showManualPair ? 'rotate-180 text-accent' : ''"
               aria-hidden="true"
             >
               <svg
@@ -215,25 +240,27 @@ async function handlePairDiscovered(host: string, port: number) {
                     v-model="manualHost"
                     type="text"
                     placeholder="192.168.1.24"
-                    class="min-w-0 w-full rounded-xl border border-border-subtle bg-surface px-3 py-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+                    class="min-w-0 w-full rounded-[8px] border border-border-subtle bg-surface px-3 py-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
                   />
                   <input
                     v-model.number="manualPort"
                     type="number"
-                    class="min-w-0 w-full rounded-xl border border-border-subtle bg-surface px-3 py-2 font-mono text-xs text-text-primary focus:border-accent focus:outline-none"
+                    class="min-w-0 w-full rounded-[8px] border border-border-subtle bg-surface px-3 py-2 font-mono text-xs text-text-primary focus:border-accent focus:outline-none"
                   />
                 </div>
                 <div class="flex items-center gap-2">
                   <input
                     v-model="manualPin"
                     type="text"
+                    inputmode="numeric"
                     maxlength="6"
-                    placeholder="6-digit PIN"
-                    class="min-w-0 flex-1 rounded-xl border border-border-subtle bg-surface px-3 py-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+                    placeholder="6-digit OTP"
+                    class="min-w-0 flex-1 rounded-[8px] border border-border-subtle bg-surface px-3 py-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+                    @keyup.enter="handlePairManual"
                   />
                   <button
                     type="button"
-                    class="shrink-0 cursor-pointer rounded-full bg-accent px-5 py-2 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                    class="shrink-0 cursor-pointer rounded-[8px] bg-accent px-5 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90"
                     @click="handlePairManual"
                   >
                     Pair

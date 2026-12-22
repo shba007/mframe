@@ -8,11 +8,7 @@ import { useWallpaperStore } from '@/stores/wallpaper'
 const store = useWallpaperStore()
 const isFullscreen = ref(false)
 
-const isDesktopTauri = computed(
-  () =>
-    isTauriRuntime() &&
-    (store.platform === 'windows' || store.platform === 'macos' || store.platform === 'linux'),
-)
+const isDesktopTauri = computed(() => isTauriRuntime() && store.isDesktop)
 
 const isVisible = computed(() => isDesktopTauri.value && !isFullscreen.value)
 
@@ -63,26 +59,22 @@ onMounted(() => {
   <div
     v-if="isVisible"
     data-tauri-drag-region
-    class="fixed inset-x-0 top-0 z-40 flex h-9 select-none items-center justify-between border-b border-border-subtle bg-canvas px-3"
+    class="fixed inset-x-0 top-0 z-40 flex h-8 select-none items-center justify-between border-b border-border-subtle bg-canvas pl-3"
     @dblclick="toggleFullscreen"
   >
-    <img
-      src="/logo.svg"
-      alt="MFrame"
-      class="pointer-events-none h-4.5 w-4.5 shrink-0 rounded-[5px] border border-border-subtle bg-white"
-    />
+    <img src="/logo.svg" alt="MFrame" class="pointer-events-none h-4 w-4 shrink-0 rounded-[4px]" />
 
-    <div class="flex items-center gap-1.5">
+    <div class="flex h-full items-center">
       <button
         type="button"
         aria-label="Enter fullscreen"
         title="Fullscreen (F11 / Esc to exit)"
-        class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-border-subtle bg-surface text-text-primary transition-colors hover:border-accent hover:bg-canvas-deep"
+        class="flex h-full w-[46px] cursor-pointer items-center justify-center text-text-muted transition-colors duration-150 hover:bg-black/8 hover:text-text-primary dark:hover:bg-white/10"
         @click.stop="toggleFullscreen"
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"
-          class="h-3 w-3"
+          class="h-2.5 w-2.5"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -101,12 +93,12 @@ onMounted(() => {
         type="button"
         aria-label="Close window"
         title="Close"
-        class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-border-subtle bg-surface text-text-primary transition-colors hover:border-danger hover:bg-danger hover:text-white"
+        class="flex h-full w-[46px] cursor-pointer items-center justify-center text-text-muted transition-colors duration-150 hover:bg-danger hover:text-white"
         @click.stop="closeWindow"
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"
-          class="h-3 w-3"
+          class="h-2.5 w-2.5"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
