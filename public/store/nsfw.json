@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "name": "NSFW Collection",
-  "updatedAt": "2026-12-22T00:00:00Z",
+  "updatedAt": "2026-12-22T14:41:58.865Z",
   "items": [
     {
       "id": "nsfw-38284",
@@ -24,7 +24,12 @@
         "#dce3f2",
         "#cdcbcc",
         "#cbccd3"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-38284-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-38284-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-38010",
@@ -47,7 +52,12 @@
         "#fcfcfc",
         "#fbfbfb",
         "#fefefe"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-38010-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-38010-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-34542",
@@ -70,7 +80,12 @@
         "#807f84",
         "#79787d",
         "#bab9c1"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-34542-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-34542-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-31399",
@@ -93,7 +108,12 @@
         "#b9bcc5",
         "#b8bcc5",
         "#b3b6bf"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-31399-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-31399-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-30699",
@@ -116,7 +136,12 @@
         "#020100",
         "#030000",
         "#010000"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-30699-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-30699-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-30529",
@@ -139,7 +164,12 @@
         "#020202",
         "#000101",
         "#000001"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-30529-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-30529-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-28728",
@@ -162,7 +192,12 @@
         "#e2d5cc",
         "#e7dddc",
         "#ebe0dc"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-28728-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-28728-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-27745",
@@ -185,7 +220,12 @@
         "#f8f5ef",
         "#f7f4f0",
         "#f9f8f4"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-27745-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-27745-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-27509",
@@ -208,7 +248,12 @@
         "#020101",
         "#070708",
         "#020202"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-27509-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-27509-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-27367",
@@ -231,7 +276,12 @@
         "#eaeef1",
         "#e9edf0",
         "#e7ecf0"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-27367-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-27367-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-38613",
@@ -254,7 +304,12 @@
         "#918987",
         "#9c8f8f",
         "#8e8583"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-38613-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-38613-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-38359",
@@ -277,7 +332,12 @@
         "#f6eef1",
         "#f3ebee",
         "#f2eaed"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-38359-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-38359-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-38561",
@@ -300,7 +360,12 @@
         "#fbfbfb",
         "#fafbfb",
         "#fbfcfb"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-38561-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-38561-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-38460",
@@ -323,7 +388,12 @@
         "#01203b",
         "#06070b",
         "#012340"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-38460-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-38460-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-38825",
@@ -346,7 +416,12 @@
         "#251e17",
         "#251d14",
         "#251d16"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-38825-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-38825-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-38621",
@@ -369,7 +444,12 @@
         "#fbffff",
         "#fffffe",
         "#fef8ec"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-38621-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-38621-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-38808",
@@ -392,7 +472,12 @@
         "#c7c9c8",
         "#cdccca",
         "#cfc6bd"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-38808-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-38808-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-37891",
@@ -415,7 +500,12 @@
         "#020000",
         "#000020",
         "#00000c"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-37891-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-37891-portrait.png"
+      },
+      "orientation": "universal"
     },
     {
       "id": "nsfw-38771",
@@ -438,7 +528,12 @@
         "#050403",
         "#060504",
         "#698db2"
-      ]
+      ],
+      "variants": {
+        "landscape": "/store/nsfw/nsfw-38771-landscape.jpg",
+        "portrait": "/store/nsfw/nsfw-38771-portrait.png"
+      },
+      "orientation": "universal"
     }
   ]
 }

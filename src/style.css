@@ -192,6 +192,34 @@
   transform: translateY(-2px);
 }
 
+/* Preview: image cross-fade and the details drawer */
+.crossfade-enter-active,
+.crossfade-leave-active {
+  transition: opacity 250ms ease;
+}
+
+.crossfade-enter-from,
+.crossfade-leave-to {
+  opacity: 0;
+}
+
+.drawer-enter-active,
+.drawer-leave-active {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.drawer-enter-from,
+.drawer-leave-to {
+  transform: translateY(100%);
+}
+
+@media (min-width: 64rem) {
+  .drawer-enter-from,
+  .drawer-leave-to {
+    transform: translateX(100%);
+  }
+}
+
 /* Smooth GPU-friendly expand/collapse */
 .expand-panel {
   display: grid;
@@ -215,6 +243,10 @@
 @media (prefers-reduced-motion: reduce) {
   .page-enter-active,
   .page-leave-active,
+  .crossfade-enter-active,
+  .crossfade-leave-active,
+  .drawer-enter-active,
+  .drawer-leave-active,
   .expand-panel {
     transition: none !important;
   }

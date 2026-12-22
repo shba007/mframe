@@ -84,7 +84,8 @@ function resolveRegistryFile(regArg) {
   if (regArg.endsWith('.json') || regArg.includes('/') || regArg.includes('\\')) {
     const file = path.resolve(ROOT, regArg)
     const name = path.basename(file, '.json')
-    return { name, file, assetDir: path.join(LOCAL_STORE_DIR, name) }
+    // `curated-local.json` shares `store/curated/`, so images are never stored twice.
+    return { name, file, assetDir: path.join(LOCAL_STORE_DIR, name.replace(/-local$/, '')) }
   }
   const localCandidate = path.join(LOCAL_STORE_DIR, `${regArg}.json`)
   const file = fs.existsSync(localCandidate)
@@ -365,18 +366,77 @@ function colorMatchAndUpscale(outBytes, refBytes, refExt, targetW, targetH) {
 }
 
 /**
+ * Backdrop colour beside each row of an RGB frame, from its outermost columns. From
+ * the row where the subject reaches the edge, the backdrop seen above is carried down.
+ */
+function backdropColumn(rgb, width, height, fromRight, hold) {
+  const rows = []
+  let backdrop = null
+  let covered = false
+  for (let y = 0; y < height; y++) {
+    const sum = [0, 0, 0]
+    for (let i = 0; i < 6; i++) {
+      const at = (y * width + (fromRight ? width - 1 - i : i)) * 3
+      for (let c = 0; c < 3; c++) sum[c] += rgb[at + c] / 6
+    }
+    if (!backdrop || !hold) {
+      backdrop = sum
+    } else if (!covered) {
+      covered = Math.hypot(...sum.map((v, c) => v - backdrop[c])) >= 14
+      // Follow the gradient slowly, so a soft subject edge cannot drag the colour along.
+      if (!covered) backdrop = backdrop.map((v, c) => v * 0.8 + sum[c] * 0.2)
+    }
+    rows.push(backdrop)
+  }
+  // Average neighbouring rows so grain does not turn into stripes. Following rows keep
+  // a narrow window, so a wall-to-floor edge stays sharp.
+  const radius = hold ? 12 : 1
+  return rows.map((_, y) => {
+    const near = rows.slice(Math.max(0, y - radius), y + radius + 1)
+    return [0, 1, 2].map((c) => near.reduce((total, row) => total + row[c], 0) / near.length)
+  })
+}
+
+/** Centres a full-height frame on a wider canvas and continues the backdrop on both sides. */
+function extendBackdrop(rgb, width, height, targetW, hold) {
+  const x = Math.floor((targetW - width) / 2)
+  const left = backdropColumn(rgb, width, height, false, hold)
+  const right = backdropColumn(rgb, width, height, true, hold)
+  const out = Buffer.alloc(targetW * height * 3)
+  const feather = 96
+  for (let y = 0; y < height; y++) {
+    for (let tx = 0; tx < targetW; tx++) {
+      const sx = tx - x
+      const side = tx < targetW / 2 ? left[y] : right[y]
+      const inside = sx >= 0 && sx < width
+      const alpha = inside ? Math.min(1, Math.min(sx, width - 1 - sx) / feather) : 0
+      // Ordered half-step dither hides 8-bit banding in the flat areas.
+      const dither = ((tx * 7 + y * 13) % 8) / 8 - 0.5
+      for (let c = 0; c < 3; c++) {
+        const front = inside ? rgb[(y * width + sx) * 3 + c] : 0
+        const value = inside ? front * alpha + side[c] * (1 - alpha) : side[c]
+        out[(y * targetW + tx) * 3 + c] = Math.max(0, Math.min(255, Math.round(value + dither)))
+      }
+    }
+  }
+  return out
+}
+
+/**
  * Builds the opposite orientation from the original's own pixels, never upscaling.
  * The image model only renders ~1024px, so stretching its output to 1080p looks
  * blurry; whenever the original is large enough we don't need the model at all.
  *
  * framing 'crop' (default): cover-crop, positioned by `focus` (0..1 on each axis).
- * framing 'fit': keep the whole original and extend its edges with a soft smear,
- * for subjects on plain backdrops that a crop would cut off.
+ * framing 'fit': keep the whole original and extend its plain backdrop outwards,
+ * for studio subjects that a crop would cut off.
+ * framing 'extend': like 'fit' on wide targets, but every row continues its own edge
+ * colour (scenes with plain walls and floors). Tall targets are cropped.
  *
  * Returns null when the original is too small (caller falls back to outpainting).
  */
 function renderFromNative(origBytes, info, targetW, targetH, framing = 'crop', focus = {}) {
-  const fit = framing === 'fit'
+  const fit = framing === 'fit' || (framing === 'extend' && targetW > targetH)
   const ratio = fit
     ? Math.min(targetW / info.width, targetH / info.height)
     : Math.max(targetW / info.width, targetH / info.height)
@@ -412,6 +472,51 @@ function renderFromNative(origBytes, info, targetW, targetH, framing = 'crop', f
   const outPath = path.join(tmpDir, 'out.png')
   try {
     fs.writeFileSync(inPath, origBytes)
+    const w = Math.round((info.width * ratio) / 2) * 2
+    if (fit && ratio === targetH / info.height && w < targetW) {
+      // Pillarboxed: extend the backdrop sideways row by row.
+      const frame = execFileSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-i',
+          inPath,
+          '-vf',
+          `scale=${w}:${targetH}:flags=lanczos`,
+          '-f',
+          'rawvideo',
+          '-pix_fmt',
+          'rgb24',
+          '-',
+        ],
+        { maxBuffer: 32 * 1024 * 1024 },
+      )
+      execFileSync(
+        'ffmpeg',
+        [
+          '-y',
+          '-v',
+          'error',
+          '-f',
+          'rawvideo',
+          '-pix_fmt',
+          'rgb24',
+          '-s',
+          size.replace(':', 'x'),
+          '-i',
+          '-',
+          '-frames:v',
+          '1',
+          outPath,
+        ],
+        {
+          input: extendBackdrop(frame, w, targetH, targetW, framing === 'fit'),
+          stdio: ['pipe', 'pipe', 'pipe'],
+        },
+      )
+      return fs.readFileSync(outPath)
+    }
     execFileSync(
       'ffmpeg',
       [
@@ -518,6 +623,16 @@ async function main() {
       item.framing,
       item.focus,
     )
+    // A square original fits neither screen, so it gets a wide version as well.
+    if (info.width > 0 && info.width === info.height) {
+      const wide = renderFromNative(origBytes, info, 1920, 1080, item.framing, item.focus)
+      if (wide) {
+        const widePath = path.join(assetDir, `${item.id}-landscape-native.png`)
+        fs.writeFileSync(widePath, wide)
+        console.log(`  saved from native pixels (landscape, square source): ${widePath}`)
+        existingVariants.landscape = widePath
+      }
+    }
     if (nativeBytes) {
       const cropPath = path.join(assetDir, `${item.id}-${targetOri}-native.png`)
       fs.writeFileSync(cropPath, nativeBytes)

@@ -16,5 +16,3 @@ Planned next tasks for future iterations.
 - Compute and cache embeddings in the background for both registry wallpapers (title, author, category, tags) and locally scanned files.
 - Store embeddings alongside local metadata (keyed by wallpaper `id` / `sha256`) and incrementally index only new or changed items.
 - Add a minimal search input (matching the flat editorial aesthetic) that ranks wallpapers by cosine similarity for natural-language queries (e.g., _"calm blue ocean at dusk"_, _"dark minimal architecture"_).
-
-- Fix screen flash in android

@@ -4,11 +4,11 @@ How MFrame looks and behaves. Update this file together with the UI so it stays 
 
 ## Principles
 
-1. **The wallpaper is the product.** Every available pixel belongs to the artwork. Controls sit cleanly beside it on desktop (`PreviewView.vue`) or in a compact bottom card on portrait/mobile, never covering the middle.
+1. **The wallpaper is the product.** Every available pixel belongs to the artwork. In the preview (`PreviewView.vue`) only small controls sit at the edges; details live in a drawer that stays closed until asked for.
 2. **A frame instrument, not a dashboard.** Screens borrow from hardware instruments: tight `1 px` hairline cell grids, tiny uppercase labels above condensed display values, one primary action button, and zero decoration for its own sake.
 3. **One accent, zero glassmorphism.** Surfaces are crisp flat fills (`ink` / `cell` in dark mode, clean paper/white in light mode) separated by `1 px` `line` borders—never `backdrop-blur`. A single violet accent (`#7c5cff` dark / `#6b48f5` light) marks what is active, live, or primary.
-4. **Quiet by default, plain words.** Sentence case for controls and copy (`Set wallpaper`, `Add a registry`, `Sync now`). Short uppercase labels (`RESOLUTION`, `DIMENSIONS`, `LAN ADDRESS`, `AUTO-APPLY`) anchor each cell. Errors state what happened and what to do next.
-5. **Honest state.** Real image dimensions (`naturalWidth × naturalHeight`), extracted palette swatches, actual LAN IPv4/port, real paired/online peer counts, and live sync progress are shown directly. Disabled controls are dimmed (`40 %` opacity or `dim`), not removed, so grids never jump.
+4. **Quiet by default, plain words.** Sentence case for controls and copy (`Set wallpaper`, `Add a registry`, `Sync now`). Short uppercase labels (`RESOLUTION`, `ASPECT RATIO`, `LAN ADDRESS`, `AUTO-APPLY`) anchor each cell. Errors state what happened and what to do next.
+5. **Honest state.** The real aspect ratio of the loaded image, extracted palette swatches, actual LAN IPv4/port, real paired/online peer counts, and live sync progress are shown directly. Disabled controls are dimmed (`40 %` opacity or `dim`), not removed, so grids never jump.
 
 ## Brand
 
@@ -19,23 +19,23 @@ How MFrame looks and behaves. Update this file together with the UI so it stays 
 
 Theme mode defaults to **`system`** and switches between `system`, `light`, and `dark` in Settings (`src/composables/useDarkMode.ts`).
 
-| Token | Dark (`:root.dark`) | Light (`:root`) | Use |
-| --- | --- | --- | --- |
-| `--mf-canvas` (`canvas`) | `#0b0b0f` | `#f3f3f6` | window background, desktop title bar, Android system bars |
-| `--mf-canvas-deep` (`canvas-deep`) | `#000000` | `#e8e8ef` | behind wallpapers, preview stage |
-| `--mf-surface` (`surface`) | `#101015` | `#ffffff` | cell panels, bottom dock, floating preview card |
-| `--mf-surface-elevated` (`surface-elevated`) | `#15151c` | `#f7f7fb` | secondary strips, inputs, hover fills, footer bars |
-| `--mf-border-subtle` (`line`) | `#20202a` | `#dcdce6` | `1 px` hairline borders between cells and rows |
-| `--mf-border-strong` | `#323242` | `#c0c0d0` | swatch rims, unchecked circular checkboxes |
-| `--mf-dim` (`dim`) | `#4b4b58` | `#9e9eae` | disabled values, offline dots |
-| `--mf-text-muted` | `#8a8a98` | `#646474` | `9 px` uppercase cell labels, captions |
-| `--mf-text-secondary` | `rgba(255,255,255,0.70)` | `rgba(11,11,15,0.70)` | helper copy, idle tab text |
-| `--mf-text-primary` | `#ffffff` | `#0b0b0f` | primary values, titles, active inputs |
-| `--mf-accent` (`accent`) | `#7c5cff` | `#6b48f5` | active dock tab, active frame ring, primary CTAs, progress, QR refresh |
-| `--mf-accent-soft` (`accent-soft`) | `#a591ff` | `#7c5cff` | accent text/tags on dark surfaces |
-| `--mf-accent-bg` (`accent-bg`) | `rgba(124,92,255,0.14)` | `rgba(107,72,245,0.11)` | subtle hover washes, active tag fill |
-| `--color-danger` | `#e5484d` | `#e5484d` | close button hover, destructive actions, error borders |
-| `--color-success` | `#22c55e` | `#22c55e` | online peer dot only |
+| Token                                        | Dark (`:root.dark`)      | Light (`:root`)         | Use                                                                    |
+| -------------------------------------------- | ------------------------ | ----------------------- | ---------------------------------------------------------------------- |
+| `--mf-canvas` (`canvas`)                     | `#0b0b0f`                | `#f3f3f6`               | window background, desktop title bar, Android system bars              |
+| `--mf-canvas-deep` (`canvas-deep`)           | `#000000`                | `#e8e8ef`               | behind wallpapers, preview stage                                       |
+| `--mf-surface` (`surface`)                   | `#101015`                | `#ffffff`               | cell panels, bottom dock, preview details drawer                        |
+| `--mf-surface-elevated` (`surface-elevated`) | `#15151c`                | `#f7f7fb`               | secondary strips, inputs, hover fills, footer bars                     |
+| `--mf-border-subtle` (`line`)                | `#20202a`                | `#dcdce6`               | `1 px` hairline borders between cells and rows                         |
+| `--mf-border-strong`                         | `#323242`                | `#c0c0d0`               | swatch rims, unchecked circular checkboxes                             |
+| `--mf-dim` (`dim`)                           | `#4b4b58`                | `#9e9eae`               | disabled values, offline dots                                          |
+| `--mf-text-muted`                            | `#8a8a98`                | `#646474`               | `9 px` uppercase cell labels, captions                                 |
+| `--mf-text-secondary`                        | `rgba(255,255,255,0.70)` | `rgba(11,11,15,0.70)`   | helper copy, idle tab text                                             |
+| `--mf-text-primary`                          | `#ffffff`                | `#0b0b0f`               | primary values, titles, active inputs                                  |
+| `--mf-accent` (`accent`)                     | `#7c5cff`                | `#6b48f5`               | active dock tab, active frame ring, primary CTAs, progress, QR refresh |
+| `--mf-accent-soft` (`accent-soft`)           | `#a591ff`                | `#7c5cff`               | accent text/tags on dark surfaces                                      |
+| `--mf-accent-bg` (`accent-bg`)               | `rgba(124,92,255,0.14)`  | `rgba(107,72,245,0.11)` | subtle hover washes, active tag fill                                   |
+| `--color-danger`                             | `#e5484d`                | `#e5484d`               | close button hover, destructive actions, error borders                 |
+| `--color-success`                            | `#22c55e`                | `#22c55e`               | online peer dot only                                                   |
 
 ## Type
 
@@ -56,11 +56,11 @@ Theme mode defaults to **`system`** and switches between `system`, `light`, and 
 No page headers clutter the top of tabs; necessary context lives inside each screen's hairline cells.
 
 - **Bottom navigation dock ([`BottomDock.vue`](src/components/BottomDock.vue)):** Floating flat pill (`rounded-[14px]`, `1 px` `line` border, `surface` fill) centered at the bottom on all views except Preview. Three tabs: **Frames** (`/`), **Devices** (`/devices`), **Settings** (`/settings`) with a sliding solid `accent` indicator (`150 ms` ease-out) and a small `success` dot when peers are online.
-- **Frames ([`CollectionView.vue`](src/views/CollectionView.vue)):** Tight bento grid (`rounded-[12px]`, `1 px` `line` border) with a compact orientation filter bar (`All`, `Fits screen`, `Desktop`, `Mobile`). Hero first frame spans `2×2` on desktop. Active wallpaper gets a `2 px` `accent` ring and `ACTIVE` badge; dual-variant frames show `DUAL` (in `accent`); single-orientation frames show `16:9` / `9:20`. Bottom scrim is a flat linear gradient (no blur). Empty state shows an outlined frame icon, **"No wallpapers yet"**, one helper line, and a single `accent` **`Add a registry`** button.
+- **Frames ([`CollectionView.vue`](src/views/CollectionView.vue)):** Borderless masonry gallery (`rounded-[6px]`). Every frame keeps its own aspect ratio and goes into the shortest column (`1`–`5` columns by width), so sizes vary and reading order stays close to list order. A text filter row (`All`, `Fits screen`, `Desktop`, `Mobile`) with an `accent` underline sits above it. Title, category, ratio and `Dual` appear on hover or keyboard focus, and stay visible on touch screens. The active wallpaper gets a `2 px` `accent` ring and an `Active` label. Empty state shows an outlined frame icon, **"No wallpapers yet"**, one helper line, and a single `accent` **`Add a registry`** button.
 - **Preview ([`PreviewView.vue`](src/views/PreviewView.vue)):**
-  - **Desktop (`lg+`):** Full-bleed wallpaper stage on the left against `#000`, fixed `360 px` hairline-grid inspector panel on the right separated by a `1 px` `line` border.
-  - **Mobile / portrait (`< lg`):** Full-bleed wallpaper stage with the compact hairline-grid card (`rounded-[16px]`) floating centered at the bottom.
-  - **Cells:** Title + author/category → 2-column condensed readout (`RESOLUTION` | `DIMENSIONS`) → clickable `PALETTE` swatches (copy hex) → `TAGS` → circular-checkbox `Sync` row → single solid `accent` **`Set wallpaper`** button (applies directly using the target configured in Settings) with inline progress bar fill while applying.
+  - **Stage:** Full-bleed wallpaper. Back button, position (`3 / 16`) and status chips on top; previous / next buttons at the sides; a small caption with round **Slideshow** and **Details** buttons at the bottom. Arrow keys and swipes also move through the gallery's current filter.
+  - **Details drawer:** Closed by default; slides from the right (`320 px`, `lg+`) or from the bottom (`< lg`). Open with the Details button or `I`; close with `Esc`, the close button or a tap on the picture. It holds title + author/category → `RESOLUTION` | `ASPECT RATIO` → clickable `PALETTE` swatches (copy hex) → `TAGS` → circular-checkbox `Sync` row → single solid `accent` **`Set wallpaper`** button (applies directly using the target configured in Settings) with inline progress bar fill while applying. While it is closed, apply progress shows in the stage caption.
+  - **Slideshow ([`SlideshowOverlay.vue`](src/components/SlideshowOverlay.vue)):** Screensaver mode. Hides everything, including the cursor, title bar, taskbar and Android system bars, and keeps the screen awake. Frames cross-fade every `7 s` with a slow zoom. Each shows the variant matching the screen’s current shape (`landscape` on a wide screen, `portrait` on a tall one) and switches when the device rotates. A click, tap, mouse movement or key ends it on the frame being shown; `←` / `→` skip instead.
 - **Devices ([`DevicesView.vue`](src/views/DevicesView.vue) + [`QrPairPanel.vue`](src/components/QrPairPanel.vue)):**
   - Top 4-cell hairline status strip: `LAN ADDRESS`, `PAIRED`, `ONLINE`, `Sync now`.
   - **QR Pairing (primary):** `Show QR` / `Scan QR` segmented switcher. `Show QR` renders a crisp SVG QR (`uqr`, no `v-html`) on pure white (`#fff`) encoding `mframe://pair?...`, auto-refreshes every `30 s` with condensed countdown, `Copy link`, `New secret`, and a footer **`OTP Fallback · Show 6-digit code`** button. `Scan QR` supports live camera (`getUserMedia` + `jsQR`), **`Scan QR image`** upload, and pasting an `mframe://pair?...` URI.
@@ -68,7 +68,7 @@ No page headers clutter the top of tabs; necessary context lives inside each scr
 - **Settings ([`SettingsView.vue`](src/views/SettingsView.vue)):**
   - Top 4-cell hairline status strip: `PLATFORM`, `SYNC PORT`, `REGISTRIES`, `AUTO-APPLY`.
   - **Preferences** (auto-saved, no Save button): `Appearance` (`ThemeToggle` cycling `system` / `light` / `dark`), `Device name`, `Auto-apply synced wallpapers` (circular checkbox), `Default target for incoming syncs`.
-  - **Registries:** Hairline-divided list with item counts/errors, `Reload all`, `Remove`, and `Add` input (bundled `/store/...`, remote `http(s)://` URL, `file://` URI, or local JSON file path). Only `/store/curated.json` loads by default; extra registries such as `/store/celebs.json` load when added. Images for bundled registries live in `public/store/<registry>/`.
+  - **Registries:** Hairline-divided list with item counts/errors, `Reload all`, `Remove`, and `Add` input (bundled `/store/...`, remote `http(s)://` URL, `file://` URI, or local JSON file path). Only `/store/curated.json` loads by default; extra registries such as `/store/celebs.json` and `/store/surreal.json` (surreal abstract geometry) load when added. Images for bundled registries live in `public/store/<registry>/`.
 
 ## Controls & notifications
 

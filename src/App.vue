@@ -52,7 +52,11 @@ function formatPin(pin: string) {
     <WindowTitlebar />
     <RouterView v-slot="{ Component, route: currentRoute }">
       <Transition name="page" mode="out-in">
-        <component :is="Component" :key="currentRoute.fullPath" />
+        <!-- Preview keeps one instance, so next / previous and the drawer do not remount it. -->
+        <component
+          :is="Component"
+          :key="currentRoute.name === 'preview' ? 'preview' : currentRoute.fullPath"
+        />
       </Transition>
     </RouterView>
     <Transition

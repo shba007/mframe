@@ -2,9 +2,12 @@ import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import type { AppSnapshot, RegistryStatus, WallpaperItem } from '@/types/app'
 import * as native from '@/services/native'
+import type { Size } from '@/utils/aspectRatio'
 import { useAppNotification } from '@/composables/useAppNotification'
 
 export const DEFAULT_REGISTRY_URL = '/store/curated.json'
+
+export type OrientationFilter = 'all' | 'fits' | 'landscape' | 'portrait'
 
 export const useWallpaperStore = defineStore('wallpaper', () => {
   const notifications = useAppNotification()
@@ -28,6 +31,29 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
   )
   const pairedCount = computed(() => snapshot.value?.peers.filter((p) => p.paired).length ?? 0)
   const onlineCount = computed(() => snapshot.value?.peers.filter((p) => p.online).length ?? 0)
+
+  // Shared by the gallery and the preview, so next/previous follows what is on screen.
+  const orientationFilter = ref<OrientationFilter>('all')
+  const filteredItems = computed(() => {
+    const filter = orientationFilter.value
+    if (filter === 'all') return items.value
+    const wanted = filter === 'fits' ? (isDesktop.value ? 'landscape' : 'portrait') : filter
+    return items.value.filter((item) => {
+      const ori = native.inferOrientation(item)
+      return ori === 'universal' || ori === wanted
+    })
+  })
+
+  // Natural image sizes keyed by image src, filled in as images load.
+  const imageSizes = ref<Record<string, Size>>({})
+
+  function rememberImageSize(src: string, img: HTMLImageElement) {
+    const { naturalWidth: width, naturalHeight: height } = img
+    if (!width || !height) return
+    const known = imageSizes.value[src]
+    if (known?.width === width && known.height === height) return
+    imageSizes.value = { ...imageSizes.value, [src]: { width, height } }
+  }
 
   let listenersReady = false
 
@@ -261,6 +287,10 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     isDesktop,
     pairedCount,
     onlineCount,
+    orientationFilter,
+    filteredItems,
+    imageSizes,
+    rememberImageSize,
     findById,
     loadRegistries,
     init,

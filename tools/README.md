@@ -7,7 +7,8 @@ Reusable automation scripts for MFrame's local wallpaper store (`store/` at repo
 ```text
 public/store/               # Lightweight bundled JSON registries (committed, portable HTTPS URLs)
 ├── curated.json            # Default registry
-└── celebs.json             # Opt-in registry
+├── celebs.json             # Opt-in registry
+└── surreal.json            # Opt-in registry (surreal geometry)
 
 store/                      # Local downloaded/outpainted images (gitignored)
 ├── curated/
@@ -19,7 +20,7 @@ store/                      # Local downloaded/outpainted images (gitignored)
 └── <custom-registry>.json  # Local-only registry pointing to disk files (add via Settings)
 ```
 
-> **Important:** Keep `public/store/*.json` portable with `https://` URLs. For local-only registries that reference absolute paths inside `store/`, copy the JSON to `store/<name>.json` and run `tools/outpaint.mjs --registry store/<name>.json`.
+> **Important:** Keep `public/store/*.json` portable with `https://` URLs. For local-only registries that reference absolute paths inside `store/`, copy the JSON to `store/<name>.json` and run `tools/outpaint.mjs --registry store/<name>.json`. A `-local` suffix is ignored for the image folder, so `store/curated-local.json` uses `store/curated/` and no image is stored twice.
 
 ## Outpaint Pipeline (`tools/outpaint.mjs`)
 
@@ -67,7 +68,7 @@ RUNE_API_KEY=<key> bun tools/outpaint.mjs --registry store/my-reg.json --id cele
 
 1. **HTTP 400 `Image is invalid or exceeds 4096x4096 pixels`**: Rune rejects oversized raw 4K/portrait inputs. The script auto-resizes API inputs via `ffmpeg` (`--input-max-edge 1024`) while keeping the original 4K file untouched on disk.
 2. **Slowness or timeouts**: If a large resident LLM is loaded in Rune Infer or VRAM nears 16 GB (e.g., `1536 px` input + `1344x768` output), generations can stall or time out. Use the default `1024` input cap and `1024x576` / `576x1024` output sizes, and pass `--timeout-ms 600000` for slower models.
-3. **Blurry variants**: the image model renders about 1024 px, so an upscaled outpaint has no real 1080p detail. When the original is large enough, the script builds the variant from its own pixels (`<id>-<orientation>-native.png`) and skips the API. Per item, set `"focus": { "x": 0.5, "y": 0.3 }` to move the crop, or `"framing": "fit"` to keep the whole image and extend its edges (best for plain backdrops). Outpainting is only used for originals that are too small.
+3. **Blurry variants**: the image model renders about 1024 px, so an upscaled outpaint has no real 1080p detail. When the original is large enough, the script builds the variant from its own pixels (`<id>-<orientation>-native.png`) and skips the API. Per item, set `"focus": { "x": 0.5, "y": 0.3 }` to move the crop, or `"framing": "fit"` to keep the whole image and continue its plain backdrop to both sides (best for studio portraits). `"framing": "extend"` does the same for scenes with plain walls and floors, following each row, and crops when the target is tall. A square original gets both a wide and a tall version. Outpainting is only used for originals that are too small.
 4. **Output schema**: Each processed item is updated in place with:
    ```json
    {

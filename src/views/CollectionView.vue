@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { useWallpaperStore } from '@/stores/wallpaper'
-import { hasDualVariants, inferOrientation, resolveItemImageSrc } from '@/services/native'
+import { useElementSize } from '@vueuse/core'
+import { useWallpaperStore, type OrientationFilter } from '@/stores/wallpaper'
+import { hasDualVariants, resolveItemImageSrc } from '@/services/native'
+import { formatAspectRatio, itemSize } from '@/utils/aspectRatio'
 import type { WallpaperItem } from '@/types/app'
-
-type OrientationFilter = 'all' | 'fits' | 'landscape' | 'portrait'
 
 const store = useWallpaperStore()
 const failedImages = ref<Set<string>>(new Set())
-const orientationFilter = ref<OrientationFilter>('all')
 
 const filters: Array<{ id: OrientationFilter; label: string }> = [
   { id: 'all', label: 'All' },
@@ -18,27 +17,60 @@ const filters: Array<{ id: OrientationFilter; label: string }> = [
   { id: 'portrait', label: 'Mobile' },
 ]
 
-const filteredItems = computed(() => {
-  const all = store.items
-  if (orientationFilter.value === 'all') return all
-  return all.filter((item) => {
-    if (hasDualVariants(item)) return true
-    const ori = inferOrientation(item)
-    if (ori === 'universal') return true
-    if (orientationFilter.value === 'fits') {
-      return store.isDesktop ? ori === 'landscape' : ori === 'portrait'
+const galleryRef = ref<HTMLElement | null>(null)
+const { width: galleryWidth } = useElementSize(galleryRef)
+
+function columnCount(width: number): number {
+  if (width < 320) return 1
+  if (width < 700) return 2
+  if (width < 1000) return 3
+  if (width < 1500) return 4
+  return 5
+}
+
+/**
+ * Masonry: every frame keeps its own shape and goes into the shortest column,
+ * so reading order stays close to list order. Tiles are positioned absolutely
+ * so a re-layout never re-creates (and reloads) an image.
+ */
+const layout = computed(() => {
+  const width = galleryWidth.value
+  const columns = columnCount(width)
+  const gap = width < 700 ? 8 : 14
+  const columnWidth = Math.max(0, (width - gap * (columns - 1)) / columns)
+  const heights = Array.from({ length: columns }, () => 0)
+
+  const tiles = store.filteredItems.map((item) => {
+    const src = resolveItemImageSrc(item, store.isDesktop)
+    const size = itemSize(item, store.isDesktop, store.imageSizes[src])
+    // Extreme panoramas and strips are trimmed so no tile dominates.
+    const shape = Math.min(2.4, Math.max(0.45, size.width / size.height))
+    const column = heights.indexOf(Math.min(...heights))
+    const x = column * (columnWidth + gap)
+    const y = heights[column] ?? 0
+    const height = columnWidth / shape
+    heights[column] = y + height + gap
+    return {
+      item,
+      src,
+      ratio: formatAspectRatio(size),
+      style: {
+        transform: `translate(${x}px, ${y}px)`,
+        width: `${columnWidth}px`,
+        height: `${height}px`,
+      },
     }
-    return ori === orientationFilter.value
   })
+
+  return { tiles, height: Math.max(0, Math.max(...heights) - gap) }
 })
 
-function itemBadge(item: WallpaperItem): string {
-  if (store.activeWallpaper?.item.id === item.id) return 'ACTIVE'
-  if (hasDualVariants(item)) return 'DUAL'
-  const ori = inferOrientation(item)
-  if (ori === 'landscape') return '16:9'
-  if (ori === 'portrait') return '9:20'
-  return item.resolution
+function isActive(item: WallpaperItem): boolean {
+  return store.activeWallpaper?.item.id === item.id
+}
+
+function onImageLoad(src: string, event: Event) {
+  store.rememberImageSize(src, event.target as HTMLImageElement)
 }
 
 function markImageFailed(id: string) {
@@ -50,21 +82,23 @@ function markImageFailed(id: string) {
 </script>
 
 <template>
-  <main class="safe-pt safe-pb mx-auto min-h-screen w-full max-w-7xl px-3 sm:px-5 lg:px-6">
-    <!-- Loading skeleton matching the hairline bento grid -->
-    <div
-      v-if="store.loadingRegistry"
-      class="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2 sm:gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-    >
+  <main class="safe-pt safe-pb mx-auto min-h-screen w-full max-w-[110rem] px-3 sm:px-6 lg:px-8">
+    <!-- Loading skeleton with mixed frame shapes -->
+    <div v-if="store.loadingRegistry" class="columns-2 gap-2 md:columns-3 md:gap-3.5 lg:columns-4">
       <div
-        v-for="idx in 9"
+        v-for="(shape, idx) in [
+          'aspect-[3/2]',
+          'aspect-[2/3]',
+          'aspect-[1/1]',
+          'aspect-[3/4]',
+          'aspect-[16/9]',
+          'aspect-[4/5]',
+          'aspect-[2/3]',
+          'aspect-[3/2]',
+        ]"
         :key="idx"
-        class="animate-pulse rounded-[12px] border border-border-subtle bg-surface"
-        :class="
-          idx === 1
-            ? 'aspect-[16/9] min-[420px]:col-span-2 lg:col-span-2 lg:row-span-2 lg:aspect-auto'
-            : 'aspect-[4/5]'
-        "
+        class="mb-2 animate-pulse break-inside-avoid rounded-[6px] bg-surface md:mb-3.5"
+        :class="shape"
       />
     </div>
 
@@ -107,132 +141,82 @@ function markImageFailed(id: string) {
       </RouterLink>
     </div>
 
-    <!-- Tight hairline bento frame grid -->
     <template v-else>
-      <div
-        class="mb-2.5 flex items-center justify-between gap-2 sm:mb-3"
-        role="tablist"
-        aria-label="Filter wallpapers by orientation"
-      >
+      <div class="mb-3 flex items-center justify-between gap-3 sm:mb-4">
         <div
-          class="inline-flex rounded-[10px] border border-border-subtle bg-surface p-0.5"
+          class="flex items-center gap-4 sm:gap-5"
+          role="tablist"
+          aria-label="Filter wallpapers by orientation"
         >
           <button
             v-for="f in filters"
             :key="f.id"
             type="button"
             role="tab"
-            :aria-selected="orientationFilter === f.id"
-            class="cursor-pointer rounded-[8px] px-2.5 py-1 text-[11px] font-medium transition-colors duration-150"
+            :aria-selected="store.orientationFilter === f.id"
+            class="cursor-pointer whitespace-nowrap border-b-2 py-1 text-xs font-medium transition-colors duration-150"
             :class="
-              orientationFilter === f.id
-                ? 'bg-accent text-white'
-                : 'text-text-secondary hover:text-text-primary'
+              store.orientationFilter === f.id
+                ? 'border-accent text-text-primary'
+                : 'border-transparent text-text-muted hover:text-text-primary'
             "
-            @click="orientationFilter = f.id"
+            @click="store.orientationFilter = f.id"
           >
             {{ f.label }}
           </button>
         </div>
-        <span class="mf-label">{{ filteredItems.length }} frames</span>
+        <span class="mf-label whitespace-nowrap">{{ store.filteredItems.length }} frames</span>
       </div>
 
-      <div
-        class="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2 sm:gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-      >
+      <div ref="galleryRef" class="relative" :style="{ height: `${layout.height}px` }">
         <RouterLink
-          v-for="(item, idx) in filteredItems"
-          :key="item.id"
-          :to="{ name: 'preview', params: { id: item.id } }"
-          class="group relative overflow-hidden rounded-[12px] border bg-canvas-deep transition-colors duration-150"
-          :class="[
-            idx === 0
-              ? 'aspect-[16/9] min-[420px]:col-span-2 lg:col-span-2 lg:row-span-2 lg:aspect-auto'
-              : 'aspect-[4/5]',
-            store.activeWallpaper?.item.id === item.id
-              ? 'border-accent ring-2 ring-accent/60'
-              : 'border-border-subtle hover:border-border-strong',
-          ]"
+          v-for="tile in layout.tiles"
+          :key="tile.item.id"
+          :to="{ name: 'preview', params: { id: tile.item.id } }"
+          class="group absolute left-0 top-0 block overflow-hidden rounded-[6px] bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          :style="tile.style"
         >
           <img
-            v-if="!failedImages.has(item.id)"
-            :src="resolveItemImageSrc(item, store.isDesktop)"
-            :alt="item.title"
+            v-if="!failedImages.has(tile.item.id)"
+            :src="tile.src"
+            :alt="tile.item.title"
             loading="lazy"
-            class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-            @error="markImageFailed(item.id)"
+            class="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+            @load="onImageLoad(tile.src, $event)"
+            @error="markImageFailed(tile.item.id)"
           />
           <div
             v-else
-            class="flex h-full w-full flex-col items-center justify-center bg-surface-elevated p-4 text-center text-text-muted"
+            class="flex h-full w-full items-center justify-center bg-surface-elevated p-4 text-center text-[11px] text-text-muted"
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              class="h-6 w-6 opacity-60"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <rect x="3" y="3" width="18" height="18" rx="2" />
-              <circle cx="9" cy="9" r="2" />
-              <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
-            </svg>
-            <span class="mt-2 text-[11px]">Image unavailable</span>
+            Image unavailable
           </div>
 
-          <!-- Flat bottom legibility scrim (no blur) -->
+          <!-- Caption: on hover or keyboard focus; always shown on touch screens -->
           <div
-            class="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/85 via-black/40 to-transparent"
-          />
-
-          <!-- Top-left technical tag -->
-          <span
-            class="absolute left-2.5 top-2.5 rounded-[6px] px-2 py-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.08em]"
-            :class="
-              store.activeWallpaper?.item.id === item.id || hasDualVariants(item)
-                ? 'bg-accent text-white'
-                : 'border border-white/15 bg-black/75 text-white'
-            "
+            class="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-2.5 pb-2 pt-8 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
           >
-            {{ itemBadge(item) }}
-          </span>
-
-          <!-- Top-right crisp arrow -->
-          <span
-            class="absolute right-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/70 text-white transition-colors duration-150 group-hover:border-accent group-hover:bg-accent"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              class="h-3.5 w-3.5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M7 17 17 7" />
-              <path d="M7 7h10v10" />
-            </svg>
-          </span>
-
-          <!-- Bottom caption -->
-          <div class="absolute inset-x-3 bottom-2.5">
-            <p
-              class="truncate font-semibold leading-tight text-white"
-              :class="idx === 0 ? 'font-display text-lg tracking-wide sm:text-xl' : 'text-sm'"
-            >
-              {{ item.title }}
+            <p class="truncate text-xs font-semibold leading-tight text-white">
+              {{ tile.item.title }}
             </p>
             <p
-              class="mt-0.5 truncate text-[10px] font-medium uppercase tracking-[0.08em] text-white/70"
+              class="mt-0.5 truncate text-[9px] font-medium uppercase tracking-[0.08em] text-white/70"
             >
-              {{ item.category }}
+              {{ tile.item.category }} · {{ tile.ratio
+              }}<template v-if="hasDualVariants(tile.item)"> · Dual</template>
             </p>
           </div>
+
+          <template v-if="isActive(tile.item)">
+            <span
+              class="pointer-events-none absolute inset-0 rounded-[6px] ring-2 ring-inset ring-accent"
+            />
+            <span
+              class="absolute left-2 top-2 rounded-[6px] bg-accent px-2 py-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.08em] text-white"
+            >
+              Active
+            </span>
+          </template>
         </RouterLink>
       </div>
     </template>
