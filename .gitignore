@@ -47,3 +47,6 @@ __screenshots__/
 
 # Local wallpaper store images (kept out of git and app bundles)
 /store/
+
+# Downloaded ffmpeg used by tools/live.mjs
+/tools/bin/
