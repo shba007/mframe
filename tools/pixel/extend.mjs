@@ -13,6 +13,7 @@ import { fillBehind, grow, polygonMask } from './layers.mjs'
 import { Palette, buildPalette } from './palette.mjs'
 import { flatten, removeSpecks, toGrid } from './pixelize.mjs'
 import { random, seedFor } from './random.mjs'
+import { blendSky, growSky } from './sky.mjs'
 
 /** The model works in blocks of 16, so the canvas can be a little larger than the picture. */
 export function planCanvas({ grid, at }, clip, longest) {
@@ -119,12 +120,11 @@ function makeTree(clip, shape, art, palette, tree) {
     if (on && from[i] >= 0) cells.push(i)
   })
   const shares = cells.map((i) => share(i % W, Math.floor(i / W)))
+  const bare = grow(mask, W, H, 5).map((on, i) => (on && i % W >= edge ? 1 : 0))
   return {
     lean,
-    behind: fillBehind(
-      { width: W, height: H, pixels },
-      grow(mask, W, H, 5).map((on, i) => (on && i % W >= edge ? 1 : 0)),
-    ),
+    bare,
+    behind: fillBehind({ width: W, height: H, pixels }, bare),
     draw(out, k) {
       const [dx, dy] = lean[k]
       const frame = clip.frames[k]
@@ -210,6 +210,19 @@ function layLeaves(pixels, clip, shape, palette, rows, seed) {
   return out
 }
 
+/**
+ * The clip's sky colour at one of its sides, for every row that is sky there. The outermost
+ * two columns are left out: the recording softened them.
+ */
+function besideJoin(clip, x, inward) {
+  return Array.from({ length: clip.height }, (_, y) => {
+    const near = [2, 3, 4].map((d) => (y * clip.width + x + inward * d) * 3)
+    const colors = near.map((p) => clip.usual.subarray(p, p + 3))
+    if (colors.some(([r, g, b]) => isLeaf(r, g, b) || r + g + b < 420)) return null
+    return [0, 1, 2].map((c) => colors.reduce((sum, rgb) => sum + rgb[c], 0) / 3)
+  })
+}
+
 /** Leaves high in added sky: they cross it level, so none reaches the clip. */
 function skyLeaves(model, rows, count, seed) {
   const shapes = model.crossings.filter((c) => c.shapes[0].size > 3 && c.shapes[0].size < 30)
@@ -232,8 +245,10 @@ export function extend(clip, recipe, shape, painted, plan) {
   const count = frames.length
   const { art, palette, report } = placePainting(painted, clip, shape, plan, recipe.colors ?? 200)
   let { pixels } = art
+  let area
+  let list
   if (shape.sky) {
-    const area = polygonMask(
+    area = polygonMask(
       shape.sky.map(([x, y]) => [x / W, y / H]),
       W,
       H,
@@ -244,9 +259,22 @@ export function extend(clip, recipe, shape, painted, plan) {
       clip.usual.subarray(((y + top) * w + left) * 3, ((y + top) * w + right) * 3),
     )
     const own = new Set(realColors(Buffer.concat(rows), 18).map((c) => palette.nearest(...c)))
-    const list = [...own]
+    list = [...own]
     const sky = new Palette(list.map((i) => palette.rgb[i]))
     const to = palette.lab.map((lab) => list[sky.nearestLab(lab)])
+    // An outline drawn by hand stops short of the roofs; the sky goes on down to them.
+    const alike = palette.lab.map(([L, a, b], i) => {
+      const [M, c, d] = palette.lab[to[i]]
+      return Math.hypot(L - M, a - c, b - d) < 0.03
+    })
+    const added = area.map((on, i) => (on || i % W < ax || i % W >= ax + w ? 1 : 0))
+    area = growSky(
+      area,
+      pixels.map((c, i) => (added[i] && alike[c] ? 1 : 0)),
+      W,
+      H,
+      45,
+    )
     area.forEach((on, i) => {
       if (on && isLeaf(...palette.rgb[pixels[i]])) area[i] = 0
     })
@@ -256,15 +284,22 @@ export function extend(clip, recipe, shape, painted, plan) {
   if (shape.ground) pixels = layLeaves(pixels, clip, shape, palette, shape.ground, recipe.seed ?? 1)
   const tree = shape.tree && makeTree(clip, shape, { ...art, pixels }, palette, recipe.tree)
   if (tree) {
-    // What was behind the crown is sky too, so it gets the same flat bands.
-    const bare = tree.behind.map((c, i) => (c === pixels[i] ? 0 : 1))
-    const around = grow(bare, W, H, 6).map((on, i) =>
-      on && !isLeaf(...palette.rgb[tree.behind[i]]) ? 1 : 0,
-    )
-    pixels = flatten({ ...art, pixels: tree.behind }, around, palette, {
-      smallest: 60,
-      merge: 0.03,
-    }).pixels
+    // What was behind the crown is sky too, down to the lawn.
+    pixels = tree.behind
+    if (area) {
+      const sky = area.map((on, i) => ((on || tree.bare[i]) && list.includes(pixels[i]) ? 1 : 0))
+      const hole = tree.bare.map((on, i) => (on && sky[i] ? 1 : 0))
+      const joins = [
+        [ax, ax - 1, -1],
+        [ax + w - 1, ax + w, 1],
+      ].map(([edge, x, side]) => ({ x, side, colors: besideJoin(clip, edge - ax, -side) }))
+      // Bands that differ very little still show as a line, so the clip's tones there count too.
+      const tones = joins.flatMap((join) => join.colors.filter(Boolean))
+      const colors = [...new Set([...list, ...tones.map((rgb) => palette.nearest(...rgb))])]
+      const seed = recipe.seed ?? 1
+      pixels = blendSky({ ...art, pixels }, { sky, hole, joins, palette, colors, seed })
+      pixels = flatten({ ...art, pixels }, sky, palette, { smallest: 16, merge: 0.002 }).pixels
+    }
   }
   // Other trees lean in the same gusts, each a moment earlier the further right it stands.
   const lean = measureSway(clip, recipe.tree.sway)
