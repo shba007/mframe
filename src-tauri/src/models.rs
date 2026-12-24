@@ -33,14 +33,31 @@ pub struct WallpaperItem {
     /// A looping MP4 or WebM shown in place of the still image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<String>,
+    /// The same loop composed for a phone's screen. Phones play `video` without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_video: Option<String>,
+}
+
+fn filled(value: &Option<String>) -> Option<&str> {
+    value.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
 
 impl WallpaperItem {
     pub fn video_source(&self) -> Option<&str> {
-        self.video
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        filled(&self.video)
+    }
+
+    pub fn portrait_video_source(&self) -> Option<&str> {
+        filled(&self.portrait_video)
+    }
+
+    /// The video that `platform` plays. Only an item with a `video` is a live wallpaper.
+    pub fn video_for_platform(&self, platform: &str) -> Option<&str> {
+        let video = self.video_source()?;
+        if matches!(platform, "android" | "ios") {
+            return Some(self.portrait_video_source().unwrap_or(video));
+        }
+        Some(video)
     }
 }
 

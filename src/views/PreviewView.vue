@@ -46,19 +46,23 @@ const imageSrc = computed(() =>
   item.value ? resolveItemImageSrc(item.value, shownWide.value) : '',
 )
 
-// The item's video plays over its still: whole over a wide still, cropped like on a phone's
-// screen over a portrait one.
+// The item's video plays over its still. Over a portrait still that is the portrait video, or
+// else the wide one, cropped like on a phone's screen.
 const videoFailed = ref(false)
+const portraitVideo = computed(() => (shownWide.value ? '' : item.value?.portraitVideo?.trim()))
 const videoSrc = computed(() => {
-  const video = item.value?.video
+  const video = item.value?.video && (portraitVideo.value || item.value.video)
   if (!video || videoFailed.value) return ''
   return resolveImageSrc(video)
 })
-const videoFills = computed(() => !shownWide.value && Boolean(item.value?.variants?.portrait?.trim()))
+const videoFills = computed(
+  () => !shownWide.value && !portraitVideo.value && Boolean(item.value?.variants?.portrait?.trim()),
+)
 
 watch(wideWindow, () => {
   usePlatformVariant.value = false
   imageFailed.value = false
+  videoFailed.value = false
 })
 
 watch(

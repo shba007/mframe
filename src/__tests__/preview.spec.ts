@@ -96,6 +96,13 @@ describe('preview of a dual wallpaper', () => {
     store.items = [{ ...store.items[0]!, variants: { portrait: '/store/tall.jpg' } }]
     await resize(401, 900)
     expect(wrapper.find('video').classes()).toContain('object-cover')
+
+    store.items = [{ ...store.items[0]!, portraitVideo: '/store/tall.mp4' }]
+    await nextTick()
+    expect(wrapper.find('video').attributes('src')).toBe('/store/tall.mp4')
+    expect(wrapper.find('video').classes()).toContain('object-contain')
+    await resize(1600, 900)
+    expect(wrapper.find('video').attributes('src')).toBe('/store/loop.mp4')
     wrapper.unmount()
   })
 })

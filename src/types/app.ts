@@ -20,6 +20,8 @@ export interface WallpaperItem {
   sha256?: string | null
   /** A looping MP4 or WebM shown in place of the still image. */
   video?: string | null
+  /** The same loop composed for a phone's screen. Phones play `video` without it. */
+  portraitVideo?: string | null
 }
 
 export interface WallpaperRegistry {

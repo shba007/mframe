@@ -120,6 +120,11 @@ impl Device {
         let landscape = self.file(&format!("{id}-wide.png"), &wide);
         let portrait = self.file(&format!("{id}-tall.png"), &tall);
         let video = video.then(|| self.file(&format!("{id}.mp4"), &clip));
+        let mut tall_clip = clip.clone();
+        tall_clip.resize(500_000, shade);
+        let portrait_video = video
+            .is_some()
+            .then(|| self.file(&format!("{id}-tall.mp4"), &tall_clip));
         let has_video = video.is_some();
         let item = WallpaperItem {
             id: id.to_string(),
@@ -138,6 +143,7 @@ impl Device {
             palette: Vec::new(),
             sha256: None,
             video,
+            portrait_video,
         };
         self.pick_item(item, true).await;
         let mut files = vec![wide, tall];
@@ -298,16 +304,20 @@ async fn a_device_that_was_offline_catches_up_after_the_first_one_left() {
 
     let files = a.pick("missed", 60, true).await;
     b.wait_shown(1).await;
-    // B keeps all files, also those only C may need.
+    // B keeps all files, also those only another kind of device needs.
     until("B kept all files", async || {
         let guard = b.rt.inner.read().await;
         let state = guard.active_wallpaper.clone().unwrap();
         drop(guard);
         let marker = |v: &Option<String>| v.clone().unwrap();
         let variants = state.item.variants.as_ref().unwrap();
+        let tall_video = marker(&state.item.portrait_video);
         [marker(&variants.landscape), marker(&variants.portrait)]
             .iter()
             .all(|m| wallpaper::cached_image(&b.rt.cache_dir, "missed", m).is_some())
+            && live::cached(&b.rt.cache_dir, "missed", &tall_video)
+                .await
+                .is_some()
     })
     .await;
     a.go_offline();

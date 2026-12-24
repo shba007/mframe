@@ -38,6 +38,7 @@ pub enum Slot {
     Landscape,
     Portrait,
     Video,
+    PortraitVideo,
 }
 
 impl Slot {
@@ -47,6 +48,7 @@ impl Slot {
             Slot::Landscape => "landscape",
             Slot::Portrait => "portrait",
             Slot::Video => "video",
+            Slot::PortraitVideo => "portrait-video",
         }
     }
 
@@ -56,6 +58,7 @@ impl Slot {
             "landscape" => Some(Slot::Landscape),
             "portrait" => Some(Slot::Portrait),
             "video" => Some(Slot::Video),
+            "portrait-video" => Some(Slot::PortraitVideo),
             _ => None,
         }
     }
@@ -66,11 +69,22 @@ impl Slot {
             Slot::Landscape => item.variants.as_ref()?.landscape.as_deref(),
             Slot::Portrait => item.variants.as_ref()?.portrait.as_deref(),
             Slot::Video => item.video_source(),
+            Slot::PortraitVideo => item.portrait_video_source(),
         }
+    }
+
+    fn is_video(self) -> bool {
+        matches!(self, Slot::Video | Slot::PortraitVideo)
     }
 }
 
-const SLOTS: [Slot; 4] = [Slot::Default, Slot::Landscape, Slot::Portrait, Slot::Video];
+const SLOTS: [Slot; 5] = [
+    Slot::Default,
+    Slot::Landscape,
+    Slot::Portrait,
+    Slot::Video,
+    Slot::PortraitVideo,
+];
 /// Counts the devices a file request went through.
 const HOPS_HEADER: &str = "x-mframe-hops";
 const MAX_HOPS: u8 = 8;
@@ -78,6 +92,11 @@ const MAX_HOPS: u8 = 8;
 fn parse_marker(raw: &str) -> Option<(i64, Slot)> {
     let (version, slot) = raw.strip_prefix(PEER_SCHEME)?.split_once(':')?;
     Some((version.parse().ok()?, Slot::parse(slot)?))
+}
+
+/// The slot a marker stands for, or `None` when `url` is not a marker.
+pub fn marker_slot(url: &str) -> Option<Slot> {
+    parse_marker(url).map(|(_, slot)| slot)
 }
 
 pub fn is_peer_marker(url: &str) -> bool {
@@ -122,6 +141,9 @@ pub fn for_peers(state: &ActiveWallpaperState) -> ActiveWallpaperState {
     if let Some(url) = &mut wire.item.video {
         hide(url, Slot::Video);
     }
+    if let Some(url) = &mut wire.item.portrait_video {
+        hide(url, Slot::PortraitVideo);
+    }
     // The checksum describes the file of the sender's platform, not necessarily ours.
     if replaced {
         wire.item.sha256 = None;
@@ -152,20 +174,21 @@ pub fn should_adopt(inner: &RuntimeInner, state: &ActiveWallpaperState) -> bool 
 /// Validates an item received from a peer. Returns `true` when the image for
 /// `platform` has to be downloaded from that peer.
 pub fn check_incoming(item: &WallpaperItem, platform: &str) -> Result<bool, String> {
-    let has_local_path = [Slot::Default, Slot::Landscape, Slot::Portrait]
+    let has_local_path = SLOTS
         .into_iter()
         .filter_map(|slot| slot.of(item))
-        .chain(item.video_source())
         .any(|url| wallpaper::resolve_local_file_path(url).is_some());
     if has_local_path {
         return Err("Peer sent a local file path.".to_string());
     }
 
-    if let Some(video) = item.video_source()
-        && !video.starts_with("/store/")
-        && !matches!(parse_marker(video), Some((_, Slot::Video)))
-    {
-        wallpaper::validate_remote_url(video)?;
+    for slot in SLOTS.into_iter().filter(|slot| slot.is_video()) {
+        if let Some(video) = slot.of(item)
+            && !video.starts_with("/store/")
+            && marker_slot(video) != Some(slot)
+        {
+            wallpaper::validate_remote_url(video)?;
+        }
     }
 
     let url = item.resolve_url_for_platform(platform);
@@ -304,7 +327,7 @@ impl PeerFiles {
         progress: Option<&AppHandle>,
     ) -> Result<PathBuf, String> {
         let id = &state.item.id;
-        let cached = if slot == Slot::Video {
+        let cached = if slot.is_video() {
             live::cached(&self.cache_dir, id, marker).await
         } else {
             wallpaper::cached_image(&self.cache_dir, id, marker)
@@ -340,7 +363,7 @@ impl PeerFiles {
                 .get(url)
                 .header("x-peer-token", &peer.token)
                 .header(HOPS_HEADER, u16::from(hops) + 1);
-            let result = if slot == Slot::Video {
+            let result = if slot.is_video() {
                 live::prepare(
                     &self.client,
                     progress,
@@ -416,7 +439,7 @@ async fn handle_wallpaper_file(
     };
 
     // A registry can point anywhere on disk; only videos and images are handed out.
-    if slot == Slot::Video {
+    if slot.is_video() {
         let extension = live::check_local(&path).await.map_err(refuse)?;
         let file = tokio::fs::File::open(&path)
             .await
@@ -510,6 +533,7 @@ mod tests {
             palette: Vec::new(),
             sha256: Some("abc123".to_string()),
             video: None,
+            portrait_video: None,
         }
     }
 
@@ -639,6 +663,38 @@ mod tests {
         hosted.video = Some("https://example.com/loop.mp4".to_string());
         assert_eq!(check_incoming(&hosted, "windows"), Ok(false));
         assert_eq!(for_peers(&state(hosted.clone())).item.video, hosted.video);
+    }
+
+    #[test]
+    fn phones_get_their_own_video_and_its_path_stays_here() {
+        let url = "https://example.com/a.jpg";
+        let mut local = item(url, url, url);
+        local.video = Some(r"C:\walls\loop.mp4".to_string());
+        local.portrait_video = Some(r"C:\walls\tall.mp4".to_string());
+        let wire = for_peers(&state(local.clone())).item;
+        let (wide, tall) = (
+            format!("mframe-peer:{TS}:video"),
+            format!("mframe-peer:{TS}:portrait-video"),
+        );
+        assert_eq!(wire.video_for_platform("windows"), Some(wide.as_str()));
+        assert_eq!(wire.video_for_platform("android"), Some(tall.as_str()));
+        assert_eq!(marker_slot(&tall), Some(Slot::PortraitVideo));
+        assert_eq!(check_incoming(&wire, "android"), Ok(false));
+
+        // A path or the other video's marker is refused.
+        local.video = Some(wide.clone());
+        assert!(check_incoming(&local, "windows").is_err());
+        local.portrait_video = Some(wide.clone());
+        assert!(check_incoming(&local, "android").is_err());
+
+        // Devices that do not know the field drop it, and the phone plays the wide one.
+        local.portrait_video = None;
+        assert_eq!(local.video_for_platform("android"), Some(wide.as_str()));
+        assert!(
+            !serde_json::to_string(&local)
+                .unwrap()
+                .contains("portraitVideo")
+        );
     }
 
     #[test]

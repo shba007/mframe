@@ -58,7 +58,10 @@ async fn fetch_registry(
                     allow_item_path(p);
                 }
             }
-            if let Some(video) = &mut item.video {
+            for video in [&mut item.video, &mut item.portrait_video]
+                .into_iter()
+                .flatten()
+            {
                 *video = wallpaper::resolve_registry_item_url(&local_path, video);
                 allow_item_path(video);
             }
@@ -116,7 +119,7 @@ async fn apply_wallpaper(
 
     // A video that cannot be played fails the apply before anything has changed.
     if live::SUPPORTED
-        && let Some(source) = item.video_source()
+        && let Some(source) = item.video_for_platform(current_platform())
     {
         rt.emit(
             "wallpaper-progress",

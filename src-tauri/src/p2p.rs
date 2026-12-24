@@ -22,7 +22,7 @@ use crate::models::{
     PairedPeerRecord, PersistedState, StateResponse, SyncRequest, WallpaperItem, WallpaperProgress,
     current_platform, now_ms,
 };
-use crate::peer_files::{PeerFiles, Slot};
+use crate::peer_files::PeerFiles;
 use crate::{peer_files, wallpaper};
 
 pub const DEFAULT_PORT: u16 = 47831;
@@ -750,12 +750,12 @@ impl AppRuntime {
     async fn prepare_video(&self, state: &ActiveWallpaperState) -> Result<PathBuf, String> {
         let source = state
             .item
-            .video_source()
+            .video_for_platform(current_platform())
             .ok_or_else(|| "This wallpaper has no video.".to_string())?;
-        if peer_files::is_peer_marker(source) {
+        if let Some(slot) = peer_files::marker_slot(source) {
             return self
                 .files
-                .get(state, Slot::Video, 0, self.app_handle.as_ref())
+                .get(state, slot, 0, self.app_handle.as_ref())
                 .await;
         }
         live::prepare(
