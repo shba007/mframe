@@ -6,13 +6,13 @@ How MFrame looks and behaves. Update this file together with the UI so it stays 
 
 1. **The wallpaper is the product.** Every available pixel belongs to the artwork. In the preview (`PreviewView.vue`) only small controls sit at the edges; details live in a drawer that stays closed until asked for.
 2. **A frame instrument, not a dashboard.** Screens borrow from hardware instruments: tight `1 px` hairline cell grids, tiny uppercase labels above condensed display values, one primary action button, and zero decoration for its own sake.
-3. **One accent, zero glassmorphism.** Surfaces are crisp flat fills (`ink` / `cell` in dark mode, clean paper/white in light mode) separated by `1 px` `line` borders—never `backdrop-blur`. A single violet accent (`#7c5cff` dark / `#6b48f5` light) marks what is active, live, or primary.
+3. **One accent, zero glassmorphism.** Surfaces are crisp flat fills (`ink` / `cell` in dark mode, clean paper/white in light mode) separated by `1 px` `line` borders—never `backdrop-blur`. A single blue accent (`#6172FF` in both themes) marks what is active, live, or primary.
 4. **Quiet by default, plain words.** Sentence case for controls and copy (`Set wallpaper`, `Add a registry`, `Sync now`). Short uppercase labels (`RESOLUTION`, `ASPECT RATIO`, `LAN ADDRESS`, `AUTO-APPLY`) anchor each cell. Errors state what happened and what to do next.
 5. **Honest state.** The real aspect ratio of the loaded image, extracted palette swatches, actual LAN IPv4/port, real paired/online peer counts, and live sync progress are shown directly. Disabled controls are dimmed (`40 %` opacity or `dim`), not removed, so grids never jump.
 
 ## Brand
 
-- **Mark:** rounded matte-obsidian squircle with a dual-frame echo outline (symbolizing synced devices), editorial off-white frame, dark mountain peaks, and a blue sync orb. Source: [`public/logo.svg`](public/logo.svg); adaptive Android artwork lives in [`src-tauri/icons/adaptive-source.svg`](src-tauri/icons/adaptive-source.svg).
+- **Mark:** a solid `#6172FF` circle with a near-black picture on it: sun and hills cut out, and the edge of a second frame behind (the next wallpaper). Source: [`public/logo.svg`](public/logo.svg); adaptive Android artwork lives in [`src-tauri/icons/adaptive-source.svg`](src-tauri/icons/adaptive-source.svg).
 - **In the app:** [`WindowTitlebar.vue`](src/components/WindowTitlebar.vue) renders the mark at `16 px` on the left of the desktop title bar with no wordmark text beside it—the logo is enough.
 
 ## Colour
@@ -23,7 +23,7 @@ Theme mode defaults to **`system`** and switches between `system`, `light`, and 
 | -------------------------------------------- | ------------------------ | ----------------------- | ---------------------------------------------------------------------- |
 | `--mf-canvas` (`canvas`)                     | `#0b0b0f`                | `#f3f3f6`               | window background, desktop title bar, Android system bars              |
 | `--mf-canvas-deep` (`canvas-deep`)           | `#000000`                | `#e8e8ef`               | behind wallpapers, preview stage                                       |
-| `--mf-surface` (`surface`)                   | `#101015`                | `#ffffff`               | cell panels, bottom dock, preview details drawer                        |
+| `--mf-surface` (`surface`)                   | `#101015`                | `#ffffff`               | cell panels, bottom dock, preview details drawer                       |
 | `--mf-surface-elevated` (`surface-elevated`) | `#15151c`                | `#f7f7fb`               | secondary strips, inputs, hover fills, footer bars                     |
 | `--mf-border-subtle` (`line`)                | `#20202a`                | `#dcdce6`               | `1 px` hairline borders between cells and rows                         |
 | `--mf-border-strong`                         | `#323242`                | `#c0c0d0`               | swatch rims, unchecked circular checkboxes                             |
@@ -31,16 +31,15 @@ Theme mode defaults to **`system`** and switches between `system`, `light`, and 
 | `--mf-text-muted`                            | `#8a8a98`                | `#646474`               | `9 px` uppercase cell labels, captions                                 |
 | `--mf-text-secondary`                        | `rgba(255,255,255,0.70)` | `rgba(11,11,15,0.70)`   | helper copy, idle tab text                                             |
 | `--mf-text-primary`                          | `#ffffff`                | `#0b0b0f`               | primary values, titles, active inputs                                  |
-| `--mf-accent` (`accent`)                     | `#7c5cff`                | `#6b48f5`               | active dock tab, active frame ring, primary CTAs, progress, QR refresh |
-| `--mf-accent-soft` (`accent-soft`)           | `#a591ff`                | `#7c5cff`               | accent text/tags on dark surfaces                                      |
-| `--mf-accent-bg` (`accent-bg`)               | `rgba(124,92,255,0.14)`  | `rgba(107,72,245,0.11)` | subtle hover washes, active tag fill                                   |
+| `--mf-accent` (`accent`)                     | `#6172ff`                | `#6172ff`               | active dock tab, active frame ring, primary CTAs, progress, QR refresh |
+| `--mf-accent-soft` (`accent-soft`)           | `#a0aaff`                | `#6172ff`               | accent text/tags on dark surfaces                                      |
+| `--mf-accent-bg` (`accent-bg`)               | `rgba(97,114,255,0.14)`  | `rgba(97,114,255,0.11)` | subtle hover washes, active tag fill                                   |
 | `--color-danger`                             | `#e5484d`                | `#e5484d`               | close button hover, destructive actions, error borders                 |
 | `--color-success`                            | `#22c55e`                | `#22c55e`               | online peer dot only                                                   |
 
 ## Type
 
-- **Display** (`Bahnschrift`, `DIN Alternate`, `Barlow Condensed`): condensed numerals, readouts, section titles, uppercase status values (`4K`, `3840×2560`, `ON`, `OFF`, `ACTIVE`, countdown timers).
-- **Text** (`Segoe UI Variable`, `Inter`, `system-ui`): sentences, buttons, inputs, dialogs.
+- **One typeface, `Barlow Condensed`,** on every platform and for every role: headings, readouts, uppercase status values (`4K`, `ON`, `ACTIVE`), sentences, buttons, inputs, PINs and addresses. It loads from Google Fonts in weights `400`–`700`; offline, Windows falls back to `Bahnschrift`, others to the system font.
 - **Helpers in [`src/style.css`](src/style.css):**
   - `.mf-label`: `9 px`, uppercase, `letter-spacing: 0.08em`, semibold, muted grey.
   - `.mf-value`: display font, `tabular-nums`, tight `1.05` line-height.
@@ -48,7 +47,9 @@ Theme mode defaults to **`system`** and switches between `system`, `light`, and 
 
 ## Window chrome
 
-- **Windows desktop (frameless):** [`WindowTitlebar.vue`](src/components/WindowTitlebar.vue) is a `32 px` (`h-8`) bar in `canvas` with a `1 px` `line` border below: `16 px` logo left, empty drag region (`data-tauri-drag-region`, double-click toggles fullscreen), and **two** `46 px`-wide action buttons on the right (**Fullscreen** + **Close**). Fullscreen hovers a subtle wash; **Close** hovers `#e5484d` with white icon. Fullscreen hides the title bar and taskbar (`F11` / `Esc` to toggle).
+- **Video wallpapers on Windows:** An item with a `video` field plays it behind the desktop icons ([`live.rs`](src-tauri/src/live.rs)), over its still image. The video is muted, loops, fills the primary monitor and pauses while a maximized or fullscreen window covers it. While one is playing, **Close** hides the app to the tray instead of quitting. The tray menu has **Open**, **Stop video wallpaper** and **Quit**. **Settings → Start with Windows** (off by default) brings it back after a restart.
+- **Video wallpapers on Android:** [`LiveWallpaperService.kt`](src-tauri/gen/android/app/src/main/java/com/modesthumanbrands/mframe/LiveWallpaperService.kt) loops the video muted, cropped to the screen, and pauses while the wallpaper is hidden. It runs in its own process, so it goes on after the app is closed. The first time, Android shows its own screen to confirm; after that, MFrame shows stills through the same service too ([`StillPainter.kt`](src-tauri/gen/android/app/src/main/java/com/modesthumanbrands/mframe/StillPainter.kt)), so every later change is direct, also through sync. If a synced one arrives before that first confirmation, the still is applied. Up to Android 13 there is no live wallpaper for the lock screen alone, so target **lock** applies the still. Xiaomi phones keep a separate lock screen picture, so there **both** puts the still on it.
+- **Windows desktop (frameless):** [`WindowTitlebar.vue`](src/components/WindowTitlebar.vue) is a `32 px` (`h-8`) bar in `canvas` with no line below, so it runs into the page: `16 px` logo left, empty drag region (`data-tauri-drag-region`, double-click maximizes), and **three** `46 px`-wide buttons on the right (**Minimize**, **Maximize**, **Close**) with `10 px`, `1 px`-thin line icons at `55 %` text colour. The first two hover a subtle wash; **Close** hovers `#e5484d` with a white icon. `F11` / `Esc` toggles fullscreen, which hides the title bar and taskbar.
 - **Android:** [`MainActivity.kt`](src-tauri/gen/android/app/src/main/java/com/modesthumanbrands/mframe/MainActivity.kt) enables edge-to-edge with surface colors matching `--mf-canvas` (`#0B0B0F` dark / `#F3F3F6` light). Views use `.safe-pt`, `.safe-pb`, and `.safe-bottom-float` so content respects status bars, cutouts, and gesture navigation bars.
 
 ## Layout & screens
@@ -56,9 +57,9 @@ Theme mode defaults to **`system`** and switches between `system`, `light`, and 
 No page headers clutter the top of tabs; necessary context lives inside each screen's hairline cells.
 
 - **Bottom navigation dock ([`BottomDock.vue`](src/components/BottomDock.vue)):** Floating flat pill (`rounded-[14px]`, `1 px` `line` border, `surface` fill) centered at the bottom on all views except Preview. Three tabs: **Frames** (`/`), **Devices** (`/devices`), **Settings** (`/settings`) with a sliding solid `accent` indicator (`150 ms` ease-out) and a small `success` dot when peers are online.
-- **Frames ([`CollectionView.vue`](src/views/CollectionView.vue)):** Borderless masonry gallery (`rounded-[6px]`). Every frame keeps its own aspect ratio and goes into the shortest column (`1`–`5` columns by width), so sizes vary and reading order stays close to list order. A text filter row (`All`, `Fits screen`, `Desktop`, `Mobile`) with an `accent` underline sits above it. Title, category, ratio and `Dual` appear on hover or keyboard focus, and stay visible on touch screens. The active wallpaper gets a `2 px` `accent` ring and an `Active` label. Empty state shows an outlined frame icon, **"No wallpapers yet"**, one helper line, and a single `accent` **`Add a registry`** button.
+- **Frames ([`CollectionView.vue`](src/views/CollectionView.vue)):** Borderless masonry gallery (`rounded-[6px]`). Every frame keeps its own aspect ratio and goes into the shortest column (`1`–`5` columns by width), so sizes vary and reading order stays close to list order. A scrollable tab row with an `accent` underline sits above it: `All`, then one tab per registry, each with a `14 px` icon, its name and its frame count. The icon is the registry's optional `icon` (inline SVG), drawn as a mask in the text colour so it follows the theme; it is never inserted as markup. Title, category, ratio and `Dual` appear on hover or keyboard focus, and stay visible on touch screens. The active wallpaper gets a `2 px` `accent` ring and an `Active` label. Empty state shows an outlined frame icon, **"No wallpapers yet"**, one helper line, and a single `accent` **`Add a registry`** button.
 - **Preview ([`PreviewView.vue`](src/views/PreviewView.vue)):**
-  - **Stage:** Full-bleed wallpaper. Back button, position (`3 / 16`) and status chips on top; previous / next buttons at the sides; a small caption with round **Slideshow** and **Details** buttons at the bottom. Arrow keys and swipes also move through the gallery's current filter.
+  - **Stage:** The whole wallpaper, never cropped, over a blurred copy of itself. Dual wallpapers show the variant made for the window's shape. Back button, position (`3 / 16`) and status chips on top; previous / next buttons at the sides; a small caption with round **Slideshow**, **Set wallpaper** and **Details** buttons at the bottom. **Set wallpaper** does what the drawer button does, without opening the drawer. Arrow keys and swipes also move through the gallery's selected collection.
   - **Details drawer:** Closed by default; slides from the right (`320 px`, `lg+`) or from the bottom (`< lg`). Open with the Details button or `I`; close with `Esc`, the close button or a tap on the picture. It holds title + author/category → `RESOLUTION` | `ASPECT RATIO` → clickable `PALETTE` swatches (copy hex) → `TAGS` → circular-checkbox `Sync` row → single solid `accent` **`Set wallpaper`** button (applies directly using the target configured in Settings) with inline progress bar fill while applying. While it is closed, apply progress shows in the stage caption.
   - **Slideshow ([`SlideshowOverlay.vue`](src/components/SlideshowOverlay.vue)):** Screensaver mode. Hides everything, including the cursor, title bar, taskbar and Android system bars, and keeps the screen awake. Frames cross-fade every `7 s` with a slow zoom. Each shows the variant matching the screen’s current shape (`landscape` on a wide screen, `portrait` on a tall one) and switches when the device rotates. A click, tap, mouse movement or key ends it on the frame being shown; `←` / `→` skip instead.
 - **Devices ([`DevicesView.vue`](src/views/DevicesView.vue) + [`QrPairPanel.vue`](src/components/QrPairPanel.vue)):**
@@ -68,13 +69,20 @@ No page headers clutter the top of tabs; necessary context lives inside each scr
 - **Settings ([`SettingsView.vue`](src/views/SettingsView.vue)):**
   - Top 4-cell hairline status strip: `PLATFORM`, `SYNC PORT`, `REGISTRIES`, `AUTO-APPLY`.
   - **Preferences** (auto-saved, no Save button): `Appearance` (`ThemeToggle` cycling `system` / `light` / `dark`), `Device name`, `Auto-apply synced wallpapers` (circular checkbox), `Default target for incoming syncs`.
-  - **Registries:** Hairline-divided list with item counts/errors, `Reload all`, `Remove`, and `Add` input (bundled `/store/...`, remote `http(s)://` URL, `file://` URI, or local JSON file path). Only `/store/curated.json` loads by default; extra registries such as `/store/celebs.json` and `/store/surreal.json` (surreal abstract geometry) load when added. Images for bundled registries live in `public/store/<registry>/`.
+  - **Registries:** Hairline-divided list with item counts/errors, `Reload all`, `Remove`, and `Add` input (bundled `/store/...`, remote `http(s)://` URL, `file://` URI, or local JSON file path). Only `/store/curated.json` loads by default; extra registries such as `/store/celebs.json` and `/store/surreal.json` (surreal abstract geometry) load when added. `public/store/` holds only portable JSON; downloaded and generated images live in the gitignored `store/<registry>/`.
 
 ## Controls & notifications
 
 - **Checkboxes:** Circular (`1.25 rem`, `2 px` border) with a centered dot (`scale(0) → scale(1)` in `accent`). Styled globally in `src/style.css`.
 - **Buttons:** Primary = solid `accent`, `rounded-[8px]`, white semibold; secondary = `1 px` `line` border turning `accent` on hover; destructive = danger outline filling solid `#e5484d` on hover.
-- **Dynamic Island toasts ([`App.vue`](src/App.vue)):** Top-center dark pill (`#0b0b0f`, `1 px` `#20202a` border) driven by `useAppNotification()`. Handles background wallpaper sync progress (circular `#7c5cff` ring, hidden on Preview where progress fills the button instead), auto-update ready (`Later` / `Apply`), incoming synced wallpaper alert, 30s TOTP pairing code (tap to copy), and status/error messages.
+- **Dynamic Island toasts ([`App.vue`](src/App.vue)):** Top-center dark pill (`#0b0b0f`, `1 px` `#20202a` border) driven by `useAppNotification()`. Handles background wallpaper sync progress (circular `accent` ring, hidden on Preview where progress fills the button instead), auto-update ready (`Later` / `Apply`), incoming synced wallpaper alert, 30s TOTP pairing code (tap to copy), and status/error messages.
+
+## Peer sync
+
+- A sync push or a reconcile carries the wallpaper item, not the image. Each device picks the variant for its own platform (`portrait` on Android, `landscape` on desktop). Web URLs and bundled `/store/` images are loaded by the receiver itself.
+- A local file (from a local registry) is downloaded from the sending device's peer server. Filesystem paths never leave that device: they are sent as `mframe-peer:` markers ([`peer_files.rs`](src-tauri/src/peer_files.rs)).
+- The file endpoint needs a pairing token and names no path. It serves only images of the sender's current wallpaper, and only when that wallpaper was picked on the sender itself.
+- A receiver adopts such a wallpaper only after the download succeeds; otherwise it keeps what it has and shows **"Failed to download wallpaper"**. The sync toast has no thumbnail for it.
 
 ## Motion
 

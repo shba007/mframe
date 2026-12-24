@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { useClipboard, useEventListener, useSwipe } from '@vueuse/core'
+import { RouterLink, useRouter } from 'vue-router'
+import { useClipboard, useEventListener, useSwipe, useWindowSize } from '@vueuse/core'
 import { useWallpaperStore } from '@/stores/wallpaper'
 import { useAppNotification } from '@/composables/useAppNotification'
 import SlideshowOverlay from '@/components/SlideshowOverlay.vue'
+import MotionBadge from '@/components/MotionBadge.vue'
 import { extractPaletteFromImage } from '@/utils/extractPalette'
 import { formatAspectRatio, parseDimensions } from '@/utils/aspectRatio'
 import {
   hasDualVariants,
+  isLiveItem,
   isLocalFilePath,
+  resolveImageSrc,
   resolveItemImageSrc,
   resolveVariantUrl,
 } from '@/services/native'
@@ -32,9 +35,31 @@ const slideshowOpen = ref(false)
 const stageRef = ref<HTMLElement | null>(null)
 
 const item = computed(() => store.findById(props.id))
+
+// The preview shows the variant made for the window's shape. If that file cannot load,
+// it falls back to the one this platform applies.
+const { width: windowWidth, height: windowHeight } = useWindowSize()
+const wideWindow = computed(() => windowWidth.value >= windowHeight.value)
+const usePlatformVariant = ref(false)
+const shownWide = computed(() => (usePlatformVariant.value ? store.isDesktop : wideWindow.value))
 const imageSrc = computed(() =>
-  item.value ? resolveItemImageSrc(item.value, store.isDesktop) : '',
+  item.value ? resolveItemImageSrc(item.value, shownWide.value) : '',
 )
+
+// The item's video plays over its still: whole over a wide still, cropped like on a phone's
+// screen over a portrait one.
+const videoFailed = ref(false)
+const videoSrc = computed(() => {
+  const video = item.value?.video
+  if (!video || videoFailed.value) return ''
+  return resolveImageSrc(video)
+})
+const videoFills = computed(() => !shownWide.value && Boolean(item.value?.variants?.portrait?.trim()))
+
+watch(wideWindow, () => {
+  usePlatformVariant.value = false
+  imageFailed.value = false
+})
 
 watch(
   () => props.id,
@@ -42,6 +67,8 @@ watch(
     extractedPalette.value = []
     imageFailed.value = false
     useCors.value = true
+    usePlatformVariant.value = false
+    videoFailed.value = false
   },
 )
 
@@ -157,6 +184,11 @@ function onImageError(event: Event) {
     useCors.value = false
     return
   }
+  if (item.value && imageSrc.value !== resolveItemImageSrc(item.value, store.isDesktop)) {
+    usePlatformVariant.value = true
+    useCors.value = true
+    return
+  }
   imageFailed.value = true
 }
 
@@ -202,20 +234,49 @@ const roundButton =
   <main class="relative h-screen w-full overflow-hidden bg-black">
     <template v-if="item">
       <!-- Picture stage: the wallpaper takes the whole screen -->
-      <div ref="stageRef" class="absolute inset-0 touch-pan-y" @click="detailsOpen = false">
+      <div
+        ref="stageRef"
+        class="absolute inset-x-0 bottom-0 top-[var(--mf-titlebar-h)] touch-pan-y overflow-hidden"
+        :class="{ 'lg:right-[320px]': detailsOpen }"
+        @click="detailsOpen = false"
+      >
+        <!-- The whole image, never cropped; a blurred copy fills what its shape leaves over -->
         <Transition name="crossfade">
-          <img
+          <div
             v-if="!imageFailed"
-            :key="`${item.id}-${useCors ? 'cors' : 'plain'}`"
-            :data-id="item.id"
-            :src="imageSrc"
-            :alt="item.title"
-            :crossorigin="useCors ? 'anonymous' : undefined"
-            draggable="false"
-            class="absolute inset-0 h-full w-full select-none object-cover"
-            @load="onImageLoad"
-            @error="onImageError"
-          />
+            :key="`${item.id}-${shownWide}-${useCors ? 'cors' : 'plain'}`"
+            class="absolute inset-0"
+          >
+            <img
+              :src="imageSrc"
+              alt=""
+              aria-hidden="true"
+              :crossorigin="useCors ? 'anonymous' : undefined"
+              draggable="false"
+              class="absolute inset-0 h-full w-full scale-110 select-none object-cover opacity-40 blur-2xl"
+            />
+            <img
+              :data-id="item.id"
+              :src="imageSrc"
+              :alt="item.title"
+              :crossorigin="useCors ? 'anonymous' : undefined"
+              draggable="false"
+              class="relative h-full w-full select-none object-contain"
+              @load="onImageLoad"
+              @error="onImageError"
+            />
+            <video
+              v-if="videoSrc"
+              :src="videoSrc"
+              autoplay
+              muted
+              loop
+              playsinline
+              class="absolute inset-0 h-full w-full"
+              :class="videoFills ? 'object-cover' : 'object-contain'"
+              @error="videoFailed = true"
+            />
+          </div>
         </Transition>
         <div
           v-if="imageFailed"
@@ -263,11 +324,12 @@ const roundButton =
         </button>
 
         <div class="flex items-center gap-1.5">
+          <MotionBadge :live="isLiveItem(item)" class="self-stretch" />
           <span
             v-if="isDual"
             class="rounded-full bg-black/55 px-2.5 py-1 font-display text-[10px] font-semibold uppercase tracking-[0.08em] text-white"
           >
-            Dual · {{ store.isDesktop ? 'Landscape' : 'Portrait' }}
+            Dual · {{ shownWide ? 'Landscape' : 'Portrait' }}
           </span>
           <span
             v-if="isActive"
@@ -327,7 +389,7 @@ const roundButton =
         </button>
       </template>
 
-      <!-- Caption and the two stage actions -->
+      <!-- Caption and the stage actions -->
       <div
         class="safe-bottom-float pointer-events-none absolute inset-x-3 z-10 flex items-end justify-between gap-3 sm:inset-x-4"
         :class="{ 'lg:right-[21rem]': detailsOpen }"
@@ -355,6 +417,36 @@ const roundButton =
               <path
                 d="M7 4.5v15a1 1 0 0 0 1.5.87l12-7.5a1 1 0 0 0 0-1.74l-12-7.5A1 1 0 0 0 7 4.5Z"
               />
+            </svg>
+          </button>
+          <button
+            type="button"
+            aria-label="Set wallpaper"
+            :title="applyButtonLabel"
+            :disabled="store.applying || Boolean(activeProgress)"
+            class="disabled:cursor-default disabled:opacity-70"
+            :class="roundButton"
+            @click="handleApply"
+          >
+            <svg
+              class="h-4.5 w-4.5"
+              :class="{ 'animate-spin': store.applying || activeProgress }"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path v-if="store.applying || activeProgress" d="M21 12a9 9 0 1 1-6.2-8.56" />
+              <template v-else>
+                <circle cx="8" cy="9" r="2" />
+                <path
+                  d="m9 17 6.1-6.1a2 2 0 0 1 2.81.01L22 15V5a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2"
+                />
+                <path d="M8 21h8" />
+                <path d="M12 17v4" />
+              </template>
             </svg>
           </button>
           <button
@@ -467,20 +559,27 @@ const roundButton =
           </div>
 
           <label
-            class="flex items-center justify-between gap-3 border-t border-border-subtle px-5 py-4"
-            :class="isLocalItem ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'"
+            class="flex cursor-pointer items-center justify-between gap-3 border-t border-border-subtle px-5 py-4"
           >
             <div>
               <p class="mf-label">Sync</p>
               <p class="mt-1 text-xs text-text-primary">
-                {{
-                  isLocalItem
-                    ? 'Local file (this device only)'
-                    : `Push to paired devices (${store.pairedCount})`
-                }}
+                <template v-if="store.pairedCount === 0">
+                  No paired devices yet.
+                  <RouterLink to="/devices" class="text-accent underline dark:text-accent-soft">
+                    Pair one
+                  </RouterLink>
+                </template>
+                <template v-else>
+                  {{
+                    isLocalItem
+                      ? `Send this file to paired devices (${store.pairedCount})`
+                      : `Push to paired devices (${store.pairedCount})`
+                  }}
+                </template>
               </p>
             </div>
-            <input v-model="syncToPeers" type="checkbox" :disabled="isLocalItem" />
+            <input v-model="syncToPeers" type="checkbox" />
           </label>
 
           <div

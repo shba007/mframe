@@ -100,7 +100,7 @@ function formatPin(pin: string) {
               cy="18"
               r="14.5"
               fill="none"
-              stroke="#7c5cff"
+              stroke="var(--mf-accent)"
               stroke-width="3"
               stroke-linecap="round"
               :stroke-dasharray="91.1"
@@ -149,15 +149,21 @@ function formatPin(pin: string) {
       >
         <div class="min-w-0">
           <p class="truncate font-display text-xs font-semibold leading-tight text-white">
-            Update ready
+            {{ updater.isAndroid.value ? 'Update available' : 'Update ready' }}
           </p>
           <p class="mt-0.5 truncate text-[10px] font-medium text-white/60">
-            v{{ updater.version.value }} downloaded
+            v{{ updater.version.value }} ·
+            {{
+              updater.isAndroid.value
+                ? `${Math.round(updater.downloadSize.value / 1e6)} MB`
+                : 'downloaded'
+            }}
           </p>
         </div>
 
         <button
           type="button"
+          :disabled="updater.isApplying.value"
           class="shrink-0 cursor-pointer rounded-full px-2 py-1 text-[11px] font-medium text-white/60 transition-colors hover:text-white"
           @click="updater.dismissToast()"
         >
@@ -170,7 +176,10 @@ function formatPin(pin: string) {
           class="shrink-0 cursor-pointer rounded-full bg-accent px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
           @click="updater.applyUpdate()"
         >
-          {{ updater.isApplying.value ? 'Applying...' : 'Apply' }}
+          <template v-if="updater.isAndroid.value">
+            {{ updater.isApplying.value ? `${updater.progress.value}%` : 'Update' }}
+          </template>
+          <template v-else>{{ updater.isApplying.value ? 'Applying...' : 'Apply' }}</template>
         </button>
       </div>
     </Transition>
@@ -193,6 +202,7 @@ function formatPin(pin: string) {
         @click="openSyncedWallpaper"
       >
         <img
+          v-if="resolveItemImageSrc(notify.syncToast.value.item, store.isDesktop)"
           :src="resolveItemImageSrc(notify.syncToast.value.item, store.isDesktop)"
           :alt="notify.syncToast.value.item.title"
           class="h-8 w-8 shrink-0 rounded-full border border-white/15 object-cover"

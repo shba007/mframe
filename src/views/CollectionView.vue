@@ -1,21 +1,32 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useElementSize } from '@vueuse/core'
-import { useWallpaperStore, type OrientationFilter } from '@/stores/wallpaper'
-import { hasDualVariants, resolveItemImageSrc } from '@/services/native'
+import { useWallpaperStore } from '@/stores/wallpaper'
+import CollectionIcon from '@/components/CollectionIcon.vue'
+import MotionBadge from '@/components/MotionBadge.vue'
+import { ALL_ICON } from '@/utils/collectionIcon'
+import { hasDualVariants, isLiveItem, resolveItemImageSrc } from '@/services/native'
 import { formatAspectRatio, itemSize } from '@/utils/aspectRatio'
 import type { WallpaperItem } from '@/types/app'
 
 const store = useWallpaperStore()
 const failedImages = ref<Set<string>>(new Set())
 
-const filters: Array<{ id: OrientationFilter; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'fits', label: 'Fits screen' },
-  { id: 'landscape', label: 'Desktop' },
-  { id: 'portrait', label: 'Mobile' },
-]
+const tabs = computed(() => [
+  { url: null, name: 'All', count: store.items.length, icon: ALL_ICON },
+  ...store.collections,
+])
+
+// Coming back from the preview, keep the selected tab in view on narrow screens.
+const tabsRef = ref<HTMLElement | null>(null)
+onMounted(() => {
+  const list = tabsRef.value
+  const selected = list?.querySelector('[aria-selected="true"]')
+  if (!list || !selected) return
+  const overflow = selected.getBoundingClientRect().right - list.getBoundingClientRect().right
+  if (overflow > 0) list.scrollLeft += overflow
+})
 
 const galleryRef = ref<HTMLElement | null>(null)
 const { width: galleryWidth } = useElementSize(galleryRef)
@@ -142,30 +153,30 @@ function markImageFailed(id: string) {
     </div>
 
     <template v-else>
-      <div class="mb-3 flex items-center justify-between gap-3 sm:mb-4">
-        <div
-          class="flex items-center gap-4 sm:gap-5"
-          role="tablist"
-          aria-label="Filter wallpapers by orientation"
+      <div
+        ref="tabsRef"
+        class="mb-3 flex items-center gap-4 overflow-x-auto [scrollbar-width:none] sm:mb-4 sm:gap-5"
+        role="tablist"
+        aria-label="Collections"
+      >
+        <button
+          v-for="tab in tabs"
+          :key="tab.url ?? 'all'"
+          type="button"
+          role="tab"
+          :aria-selected="store.activeCollection === tab.url"
+          class="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 py-1 text-xs font-medium transition-colors duration-150"
+          :class="
+            store.activeCollection === tab.url
+              ? 'border-accent text-text-primary'
+              : 'border-transparent text-text-muted hover:text-text-primary'
+          "
+          @click="store.collectionFilter = tab.url"
         >
-          <button
-            v-for="f in filters"
-            :key="f.id"
-            type="button"
-            role="tab"
-            :aria-selected="store.orientationFilter === f.id"
-            class="cursor-pointer whitespace-nowrap border-b-2 py-1 text-xs font-medium transition-colors duration-150"
-            :class="
-              store.orientationFilter === f.id
-                ? 'border-accent text-text-primary'
-                : 'border-transparent text-text-muted hover:text-text-primary'
-            "
-            @click="store.orientationFilter = f.id"
-          >
-            {{ f.label }}
-          </button>
-        </div>
-        <span class="mf-label whitespace-nowrap">{{ store.filteredItems.length }} frames</span>
+          <CollectionIcon :svg="tab.icon" />
+          {{ tab.name }}
+          <span class="tabular-nums text-text-muted">{{ tab.count }}</span>
+        </button>
       </div>
 
       <div ref="galleryRef" class="relative" :style="{ height: `${layout.height}px` }">
@@ -206,6 +217,8 @@ function markImageFailed(id: string) {
               }}<template v-if="hasDualVariants(tile.item)"> · Dual</template>
             </p>
           </div>
+
+          <MotionBadge :live="isLiveItem(tile.item)" class="absolute right-2 top-2" />
 
           <template v-if="isActive(tile.item)">
             <span

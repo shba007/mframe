@@ -1,38 +1,46 @@
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use axum::extract::State;
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{watch, Mutex, RwLock};
+use tokio::sync::{Mutex, RwLock, watch};
 use totp_rs::Totp;
 
+use crate::live;
 use crate::models::{
-    current_platform, now_ms, ActiveWallpaperState, AppSettings, AppSnapshot, DiscoveredPeer,
-    PairRequest, PairResponse, PairedPeerRecord, PersistedState, StateResponse, SyncRequest,
-    WallpaperProgress,
+    ActiveWallpaperState, AppSettings, AppSnapshot, DiscoveredPeer, PairRequest, PairResponse,
+    PairedPeerRecord, PersistedState, StateResponse, SyncRequest, WallpaperItem, WallpaperProgress,
+    current_platform, now_ms,
 };
-use crate::wallpaper;
+use crate::peer_files::{PeerFiles, Slot};
+use crate::{peer_files, wallpaper};
 
 pub const DEFAULT_PORT: u16 = 47831;
 pub const SERVICE_TYPE: &str = "_mframe._tcp.local.";
 pub const DEFAULT_REGISTRY_URL: &str = "/store/curated.json";
+pub const LIVE_REGISTRY_URL: &str = "/store/live.json";
+
+/// How often paired devices compare notes, so one that was offline catches up.
+const RECONCILE_EVERY: Duration = Duration::from_secs(120);
 
 const PAIR_MAX_FAILURES: u32 = 5;
 const PAIR_WINDOW: Duration = Duration::from_secs(60);
 const PAIR_LOCKOUT: Duration = Duration::from_secs(60);
-/// Maximum tolerated future clock skew on incoming peer timestamps (60 seconds).
-const MAX_FUTURE_SKEW_MS: i64 = 60_000;
+/// Later timestamps than this are nonsense (10 years ahead).
+const MAX_FUTURE_SKEW_MS: i64 = 10 * 365 * 24 * 60 * 60 * 1000;
 
-/// Clamps a remote peer's timestamp so a badly skewed clock cannot permanently
-/// freeze last-write-wins reconciliation.
+/// Keeps a nonsense timestamp from overflowing. A clock that is merely ahead is left alone:
+/// `AppRuntime::pick` goes past it, and all devices have to compare the same number.
 pub fn clamp_remote_timestamp(remote_ts: i64, local_now_ms: i64) -> i64 {
     remote_ts.min(local_now_ms + MAX_FUTURE_SKEW_MS)
 }
@@ -95,11 +103,20 @@ pub struct AppRuntime {
     pub http_client: reqwest::Client,
     pub state_file: PathBuf,
     pub cache_dir: PathBuf,
-    pub app_handle: AppHandle,
+    /// Missing only in tests.
+    pub app_handle: Option<AppHandle>,
     pub port: u16,
     pub pair_limiter: Arc<Mutex<PairRateLimiter>>,
     pub mdns_name_tx: watch::Sender<String>,
     pub sync_gen: Arc<AtomicU64>,
+    /// Serialises downloads from peers, so a push and a reconcile fetch a file once.
+    pub peer_fetch_lock: Arc<Mutex<()>>,
+    pub files: PeerFiles,
+    /// The wallpaper whose download failed last. It is tried again, but reported once.
+    pub failed_sync: Arc<Mutex<Option<String>>>,
+    /// What the tests would have seen on screen.
+    #[cfg(test)]
+    pub shown: Arc<std::sync::Mutex<Vec<(PathBuf, Option<PathBuf>)>>>,
 }
 
 pub struct RuntimeInner {
@@ -156,6 +173,13 @@ fn constant_time_eq_str(a: &str, b: &str) -> bool {
     diff == 0
 }
 
+pub fn is_paired_token(peers: &[PairedPeerRecord], token: &str) -> bool {
+    !token.is_empty()
+        && peers
+            .iter()
+            .any(|p| !p.token.is_empty() && constant_time_eq_str(&p.token, token))
+}
+
 fn detect_local_ipv4() -> String {
     let socket = std::net::UdpSocket::bind("0.0.0.0:0");
     if let Ok(sock) = socket {
@@ -202,7 +226,10 @@ pub fn load_persisted(state_file: &PathBuf) -> PersistedState {
         settings: AppSettings {
             device_id: uuid::Uuid::new_v4().to_string(),
             device_name: default_device_name(),
-            registry_urls: vec![DEFAULT_REGISTRY_URL.to_string()],
+            registry_urls: vec![
+                DEFAULT_REGISTRY_URL.to_string(),
+                LIVE_REGISTRY_URL.to_string(),
+            ],
             auto_apply: true,
             default_remote_target: "both".to_string(),
         },
@@ -211,7 +238,45 @@ pub fn load_persisted(state_file: &PathBuf) -> PersistedState {
     }
 }
 
+/// Shows `file` through Android's live wallpaper service, and `still` on the lock screen
+/// where that was asked for and the service cannot draw it.
+#[cfg(target_os = "android")]
+async fn show_in_service(
+    file: PathBuf,
+    still: &std::path::Path,
+    cache_dir: &std::path::Path,
+    target: &str,
+    is_still: bool,
+) -> Result<String, String> {
+    let cover_lock = target != "home";
+    let shown = run_blocking(move || live::show(&file, cover_lock, is_still)).await?;
+    if shown.lock_needs_still {
+        let (still, cache_dir) = (still.to_path_buf(), cache_dir.to_path_buf());
+        if let Err(err) =
+            run_blocking(move || wallpaper::apply_native_wallpaper(&still, &cache_dir, "lock"))
+                .await
+        {
+            return Ok(format!("{} Lock screen: {err}", shown.message));
+        }
+    }
+    Ok(shown.message)
+}
+
+async fn run_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| format!("Wallpaper worker panicked: {e}"))?
+}
+
 impl AppRuntime {
+    pub fn emit<T: serde::Serialize + Clone>(&self, event: &str, payload: T) {
+        if let Some(app) = &self.app_handle {
+            let _ = app.emit(event, payload);
+        }
+    }
+
     pub async fn persist(&self) {
         let payload = {
             let guard = self.inner.read().await;
@@ -267,7 +332,11 @@ impl AppRuntime {
         }
 
         let mut peers: Vec<DiscoveredPeer> = peer_map.into_values().collect();
-        peers.sort_by(|a, b| b.paired.cmp(&a.paired).then_with(|| b.online.cmp(&a.online)));
+        peers.sort_by(|a, b| {
+            b.paired
+                .cmp(&a.paired)
+                .then_with(|| b.online.cmp(&a.online))
+        });
 
         AppSnapshot {
             settings: guard.settings.clone(),
@@ -283,11 +352,69 @@ impl AppRuntime {
 
     pub async fn emit_snapshot(&self) {
         let snap = self.snapshot().await;
-        let _ = self.app_handle.emit("app-snapshot-updated", snap);
+        self.emit("app-snapshot-updated", snap);
     }
 
+    /// Makes a wallpaper chosen on this device the active one.
+    pub async fn pick(
+        &self,
+        item: WallpaperItem,
+        target: String,
+        sync_to_peers: bool,
+    ) -> ActiveWallpaperState {
+        self.sync_gen.fetch_add(1, Ordering::Relaxed);
+        let mut guard = self.inner.write().await;
+        // Always later than the wallpaper it replaces, which may be from a device whose clock
+        // is ahead. Otherwise the others would take this pick for an old one.
+        let replaced = guard.active_wallpaper.as_ref().map_or(0, |w| w.timestamp);
+        let timestamp = now_ms().max(replaced + 1);
+        // When syncing, all screens change at one shared moment.
+        let shared_moment = sync_to_peers && !guard.paired_peers.is_empty();
+        let active = ActiveWallpaperState {
+            item,
+            timestamp,
+            apply_at_ms: shared_moment.then(|| now_ms() + 1800),
+            source_device_id: guard.settings.device_id.clone(),
+            source_device_name: guard.settings.device_name.clone(),
+            target,
+            sync_id: None,
+            via_device_id: None,
+            local_only: !sync_to_peers,
+        };
+        guard.active_wallpaper = Some(active.clone());
+        active
+    }
+
+    /// Sends a wallpaper to the paired devices that do not have it yet: all of them for a pick
+    /// made here, all but the sender for one that came from another device. That way it gets
+    /// from A through B to C. Devices that have it already ignore it, so it cannot circle.
     pub async fn broadcast_wallpaper(&self, state: ActiveWallpaperState) {
-        let peers = { self.inner.read().await.paired_peers.clone() };
+        let peers: Vec<_> = {
+            let guard = self.inner.read().await;
+            let knows = |id: &str| {
+                id == state.source_device_id || Some(id) == state.via_device_id.as_deref()
+            };
+            guard
+                .paired_peers
+                .iter()
+                .filter(|p| !knows(&p.device_id))
+                .cloned()
+                .collect()
+        };
+        if peers.is_empty() {
+            return;
+        }
+        if state.source_device_id != self.inner.read().await.settings.device_id {
+            let files = self.files.clone();
+            let state = state.clone();
+            tauri::async_runtime::spawn(async move { files.get_all(&state).await });
+        }
+
+        self.push(&state, peers).await;
+    }
+
+    async fn push(&self, state: &ActiveWallpaperState, peers: Vec<PairedPeerRecord>) {
+        let state = peer_files::for_peers(state);
 
         // Fan out to all paired devices concurrently instead of sequentially.
         let mut tasks = Vec::with_capacity(peers.len());
@@ -307,7 +434,12 @@ impl AppRuntime {
                     .send()
                     .await
                 {
-                    log::warn!("Failed to push sync to {} ({}:{}): {err}", peer.name, peer.host, peer.port);
+                    log::warn!(
+                        "Failed to push sync to {} ({}:{}): {err}",
+                        peer.name,
+                        peer.host,
+                        peer.port
+                    );
                 }
             }));
         }
@@ -317,6 +449,20 @@ impl AppRuntime {
         }
     }
 
+    fn pass_on(&self, state: &ActiveWallpaperState) {
+        let (rt, state) = (self.clone(), state.clone());
+        tauri::async_runtime::spawn(async move { rt.broadcast_wallpaper(state).await });
+    }
+
+    /// Whether this device moved on to a newer wallpaper than `state`.
+    async fn is_outdated(&self, state: &ActiveWallpaperState) -> bool {
+        let guard = self.inner.read().await;
+        guard
+            .active_wallpaper
+            .as_ref()
+            .is_some_and(|current| current.is_newer_than(state))
+    }
+
     pub async fn apply_synced_wallpaper(
         &self,
         state: ActiveWallpaperState,
@@ -324,16 +470,7 @@ impl AppRuntime {
     ) {
         let my_gen = self.sync_gen.fetch_add(1, Ordering::Relaxed) + 1;
         // Bail early before downloading if a newer wallpaper has already won.
-        let initial_latest_ts = {
-            self.inner
-                .read()
-                .await
-                .active_wallpaper
-                .as_ref()
-                .map(|w| w.timestamp)
-                .unwrap_or(0)
-        };
-        if state.timestamp < initial_latest_ts {
+        if self.is_outdated(&state).await {
             return;
         }
 
@@ -347,36 +484,132 @@ impl AppRuntime {
             &state.item.id,
             state.item.sha256.as_deref(),
             &self.cache_dir,
-            Some(&self.app_handle),
+            self.app_handle.as_ref(),
             &state.item.title,
         )
         .await
         {
             Ok(p) => p,
             Err(err) => {
-                log::error!("Failed to download synced wallpaper '{}': {err}", state.item.title);
-                let _ = self.app_handle.emit(
-                    "wallpaper-progress",
-                    WallpaperProgress {
-                        id: Some(state.item.id.clone()),
-                        title: state.item.title.clone(),
-                        stage: "Failed to download wallpaper".to_string(),
-                        progress: 100,
-                    },
-                );
+                self.report_download_failure(&state, &err).await;
                 return;
             }
         };
 
-        if self.sync_gen.load(Ordering::Relaxed) != my_gen {
-            log::info!("Superseded synced wallpaper '{}' after download", state.item.title);
+        self.apply_downloaded_wallpaper(state, path, default_target, my_gen)
+            .await;
+    }
+
+    async fn report_download_failure(&self, state: &ActiveWallpaperState, err: &str) {
+        log::error!(
+            "Failed to download synced wallpaper '{}': {err}",
+            state.item.title
+        );
+        if self.failed_sync.lock().await.replace(state.key()) == Some(state.key()) {
             return;
+        }
+        self.emit(
+            "wallpaper-progress",
+            WallpaperProgress {
+                id: Some(state.item.id.clone()),
+                title: state.item.title.clone(),
+                stage: "Failed to download wallpaper".to_string(),
+                progress: 100,
+            },
+        );
+    }
+
+    /// Handles a wallpaper whose file is on another device: nothing changes here unless
+    /// the file downloads.
+    /// Remembers where the paired device with this token is now, and catches up with it if it
+    /// was looked for elsewhere.
+    async fn note_address(&self, token: &str, host: String) {
+        let elsewhere = |p: &PairedPeerRecord| {
+            p.host != host && !token.is_empty() && constant_time_eq_str(&p.token, token)
+        };
+        if !self.inner.read().await.paired_peers.iter().any(elsewhere) {
+            return;
+        }
+        {
+            let mut guard = self.inner.write().await;
+            let guard = &mut *guard;
+            for peer in guard.paired_peers.iter_mut().filter(|p| elsewhere(p)) {
+                peer.host = host.clone();
+                if let Some(seen) = guard.discovered.get_mut(&peer.device_id) {
+                    seen.host = host.clone();
+                }
+            }
+        }
+        self.persist().await;
+        let rt = self.clone();
+        tauri::async_runtime::spawn(async move {
+            rt.emit_snapshot().await;
+            rt.reconcile_with_peers().await;
+        });
+    }
+
+    async fn sync_peer_hosted_wallpaper(
+        &self,
+        state: ActiveWallpaperState,
+        auto_apply: bool,
+        default_target: String,
+    ) {
+        let adopted = {
+            let _one_at_a_time = self.peer_fetch_lock.lock().await;
+            let slot = peer_files::image_slot(&state.item, current_platform());
+            // Without an apply to follow, progress would never reach 100%.
+            let progress = self.app_handle.as_ref().filter(|_| auto_apply);
+            let download = self.files.get(&state, slot, 0, progress);
+            peer_files::fetch_then_adopt(&self.inner, &state, download).await
+        };
+        let path = match adopted {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(err) => {
+                self.report_download_failure(&state, &err).await;
+                return;
+            }
+        };
+
+        let my_gen = self.sync_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        self.pass_on(&state);
+        self.persist().await;
+        self.emit("wallpaper-synced", state.clone());
+        self.emit_snapshot().await;
+        if auto_apply {
+            self.apply_downloaded_wallpaper(state, path, default_target, my_gen)
+                .await;
+        }
+    }
+
+    async fn apply_downloaded_wallpaper(
+        &self,
+        state: ActiveWallpaperState,
+        path: PathBuf,
+        default_target: String,
+        my_gen: u64,
+    ) {
+        if self.sync_gen.load(Ordering::Relaxed) != my_gen {
+            log::info!(
+                "Superseded synced wallpaper '{}' after download",
+                state.item.title
+            );
+            return;
+        }
+
+        // Fetch a video before the checks below, so a newer wallpaper can still win. If it
+        // fails, `show` tries again and falls back to the still.
+        if cfg!(target_os = "android")
+            && state.item.video_source().is_some()
+            && let Err(err) = self.prepare_video(&state).await
+        {
+            log::warn!("Synced video wallpaper: {err}");
         }
 
         if let Some(target_ms) = state.apply_at_ms {
             let remaining = (target_ms - now_ms()).min(3000);
             if remaining > 0 {
-                let _ = self.app_handle.emit(
+                self.emit(
                     "wallpaper-progress",
                     WallpaperProgress {
                         id: Some(state.item.id.clone()),
@@ -390,31 +623,20 @@ impl AppRuntime {
         }
 
         if self.sync_gen.load(Ordering::Relaxed) != my_gen {
-            log::info!("Superseded synced wallpaper '{}' before apply", state.item.title);
-            return;
-        }
-
-        // Guard against an older sync finishing download after a newer selection won.
-        let latest_ts = {
-            self.inner
-                .read()
-                .await
-                .active_wallpaper
-                .as_ref()
-                .map(|w| w.timestamp)
-                .unwrap_or(0)
-        };
-        if state.timestamp < latest_ts {
             log::info!(
-                "Skipping stale synced wallpaper '{}' ({} < {})",
-                state.item.title,
-                state.timestamp,
-                latest_ts
+                "Superseded synced wallpaper '{}' before apply",
+                state.item.title
             );
             return;
         }
 
-        let _ = self.app_handle.emit(
+        // Guard against an older sync finishing download after a newer selection won.
+        if self.is_outdated(&state).await {
+            log::info!("Skipping outdated synced wallpaper '{}'", state.item.title);
+            return;
+        }
+
+        self.emit(
             "wallpaper-progress",
             WallpaperProgress {
                 id: Some(state.item.id.clone()),
@@ -423,61 +645,137 @@ impl AppRuntime {
                 progress: 88,
             },
         );
-        let target_clone = default_target.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            wallpaper::apply_native_wallpaper(&path, &target_clone)
-        })
-        .await;
-
-        match result {
-            Ok(Ok(_)) => {
-                let _ = self.app_handle.emit(
-                    "wallpaper-progress",
-                    WallpaperProgress {
-                        id: Some(state.item.id.clone()),
-                        title: state.item.title.clone(),
-                        stage: "Synced wallpaper applied".to_string(),
-                        progress: 100,
-                    },
-                );
-            }
-            Ok(Err(err)) => {
-                log::error!("Failed to apply synced wallpaper: {err}");
-                let _ = self.app_handle.emit(
-                    "wallpaper-progress",
-                    WallpaperProgress {
-                        id: Some(state.item.id.clone()),
-                        title: state.item.title.clone(),
-                        stage: "Failed to apply wallpaper".to_string(),
-                        progress: 100,
-                    },
-                );
-            }
+        let stage = match self.show(&state, path, &default_target).await {
+            Ok(_) => "Synced wallpaper applied",
             Err(err) => {
-                log::error!("Synced wallpaper worker panicked: {err}");
-                let _ = self.app_handle.emit(
-                    "wallpaper-progress",
-                    WallpaperProgress {
-                        id: Some(state.item.id.clone()),
-                        title: state.item.title.clone(),
-                        stage: "Wallpaper worker error".to_string(),
-                        progress: 100,
-                    },
-                );
+                log::error!("Failed to apply synced wallpaper: {err}");
+                "Failed to apply wallpaper"
             }
+        };
+        self.emit(
+            "wallpaper-progress",
+            WallpaperProgress {
+                id: Some(state.item.id.clone()),
+                title: state.item.title.clone(),
+                stage: stage.to_string(),
+                progress: 100,
+            },
+        );
+    }
+
+    /// Puts a wallpaper on this device's screens: its video where there is one and this
+    /// platform plays it, else its still image at `still`.
+    pub async fn show(
+        &self,
+        state: &ActiveWallpaperState,
+        still: PathBuf,
+        target: &str,
+    ) -> Result<String, String> {
+        let Some(app) = self.app_handle.as_ref() else {
+            #[cfg(test)]
+            {
+                let video = match state.item.video_source() {
+                    Some(_) => Some(self.prepare_video(state).await?),
+                    None => None,
+                };
+                self.shown.lock().unwrap().push((still, video));
+            }
+            return Ok(format!("Nothing to show it on ({target})."));
+        };
+
+        // On Android the video takes the still's place, so it goes first. Android has no
+        // live wallpaper for the lock screen alone.
+        #[cfg(target_os = "android")]
+        let video_problem = if target != "lock" && state.item.video_source().is_some() {
+            let shown = match self.prepare_video(state).await {
+                Ok(video) => show_in_service(video, &still, &self.cache_dir, target, false).await,
+                Err(err) => Err(err),
+            };
+            match shown {
+                Ok(message) => return Ok(message),
+                Err(err) => Some(err),
+            }
+        } else {
+            None
+        };
+        // Once the user has confirmed the live wallpaper, stills go through it too, so
+        // Android does not ask again for the next video.
+        #[cfg(target_os = "android")]
+        if target != "lock"
+            && let Ok(message) =
+                show_in_service(still.clone(), &still, &self.cache_dir, target, true).await
+        {
+            return Ok(match video_problem {
+                Some(problem) => format!("{message} Still image only: {problem}"),
+                None => message,
+            });
+        }
+
+        #[cfg(target_os = "android")]
+        let lock_only = target == "lock";
+        let target = target.to_string();
+        let cache_dir = self.cache_dir.clone();
+        let message =
+            run_blocking(move || wallpaper::apply_native_wallpaper(&still, &cache_dir, &target))
+                .await?;
+
+        #[cfg(target_os = "android")]
+        {
+            // A still for the lock screen alone leaves the home screen's video in place.
+            if !lock_only {
+                live::stop(app);
+            }
+            Ok(match video_problem {
+                Some(problem) => format!("{message} Still image only: {problem}"),
+                None => message,
+            })
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            if !live::SUPPORTED || state.item.video_source().is_none() {
+                live::stop(app);
+                return Ok(message);
+            }
+            let video = self
+                .prepare_video(state)
+                .await
+                .inspect_err(|_| live::stop(app))?;
+            live::start(app, &video)?;
+            Ok(message)
         }
     }
 
+    /// Gets the wallpaper's video onto this device, from a paired device if it is a file
+    /// that was shared by one.
+    async fn prepare_video(&self, state: &ActiveWallpaperState) -> Result<PathBuf, String> {
+        let source = state
+            .item
+            .video_source()
+            .ok_or_else(|| "This wallpaper has no video.".to_string())?;
+        if peer_files::is_peer_marker(source) {
+            return self
+                .files
+                .get(state, Slot::Video, 0, self.app_handle.as_ref())
+                .await;
+        }
+        live::prepare(
+            &self.http_client,
+            self.app_handle.as_ref(),
+            &self.cache_dir,
+            &state.item.id,
+            source,
+            None,
+        )
+        .await
+    }
+
     pub async fn reconcile_with_peers(&self) {
-        let (peers, current_ts, auto_apply, default_target) = {
+        let (peers, current, my_id, auto_apply, default_target) = {
             let guard = self.inner.read().await;
             (
                 guard.paired_peers.clone(),
-                guard
-                    .active_wallpaper
-                    .as_ref()
-                    .map(|w| w.timestamp)
-                    .unwrap_or(0),
+                guard.active_wallpaper.clone(),
+                guard.settings.device_id.clone(),
                 guard.settings.auto_apply,
                 guard.settings.default_remote_target.clone(),
             )
@@ -508,18 +806,35 @@ impl AppRuntime {
             }));
         }
 
-        let mut newest: Option<ActiveWallpaperState> = None;
+        // The newest usable state, and whether its file has to come from a paired device.
+        let mut newest: Option<(ActiveWallpaperState, bool)> = None;
+        let mut behind: Vec<PairedPeerRecord> = Vec::new();
         let mut responded_peers: Vec<PairedPeerRecord> = Vec::new();
         for task in tasks {
             if let Ok(Some((peer, maybe_state))) = task.await {
-                responded_peers.push(peer);
-                if let Some(mut remote_state) = maybe_state {
-                    remote_state.timestamp = clamp_remote_timestamp(remote_state.timestamp, now_ms());
-                    let base_ts = newest.as_ref().map(|w| w.timestamp).unwrap_or(current_ts);
-                    if remote_state.timestamp > base_ts {
-                        newest = Some(remote_state);
+                let remote = maybe_state.map(|state| peer_files::received(state, &peer.device_id));
+                // A device that missed our wallpaper is sent it, as it may not see us itself.
+                if let Some(ours) = current.as_ref().filter(|ours| !ours.local_only)
+                    && remote
+                        .as_ref()
+                        .is_none_or(|theirs| ours.is_newer_than(theirs))
+                {
+                    behind.push(peer.clone());
+                }
+                if let Some(remote) = remote
+                    && remote.source_device_id != my_id
+                    && newest
+                        .as_ref()
+                        .map(|(state, _)| state)
+                        .or(current.as_ref())
+                        .is_none_or(|best| remote.is_newer_than(best))
+                {
+                    match peer_files::check_incoming(&remote.item, current_platform()) {
+                        Ok(on_peer) => newest = Some((remote, on_peer)),
+                        Err(err) => log::warn!("Ignoring wallpaper from {}: {err}", peer.name),
                     }
                 }
+                responded_peers.push(peer);
             }
         }
 
@@ -546,13 +861,28 @@ impl AppRuntime {
             }
         }
 
-        if let Some(winner) = newest {
+        // A newer one is passed on once it is adopted.
+        if newest.is_none()
+            && let Some(ours) = &current
+        {
+            self.push(ours, behind).await;
+        }
+
+        if let Some((winner, true)) = newest {
+            self.emit_snapshot().await;
+            self.sync_peer_hosted_wallpaper(winner, auto_apply, default_target)
+                .await;
+        } else if let Some((winner, _)) = newest {
             {
                 let mut guard = self.inner.write().await;
+                if !peer_files::should_adopt(&guard, &winner) {
+                    return;
+                }
                 guard.active_wallpaper = Some(winner.clone());
             }
+            self.pass_on(&winner);
             self.persist().await;
-            let _ = self.app_handle.emit("wallpaper-synced", winner.clone());
+            self.emit("wallpaper-synced", winner.clone());
             self.emit_snapshot().await;
             if auto_apply {
                 self.apply_synced_wallpaper(winner, default_target).await;
@@ -563,16 +893,50 @@ impl AppRuntime {
     }
 }
 
+fn peer_routes(runtime: AppRuntime) -> Router {
+    let files = peer_files::file_routes(runtime.files.clone());
+    Router::new()
+        .route("/health", get(handle_health))
+        .route("/state", get(handle_state))
+        .route("/pair", post(handle_pair))
+        .route("/sync", post(handle_sync))
+        .with_state(runtime.clone())
+        .merge(files)
+        .route_layer(middleware::from_fn_with_state(runtime, remember_address))
+}
+
+/// A paired device that calls is reachable where it calls from. Its address changes when it
+/// joins another network, and discovery does not get through on every Wi-Fi.
+async fn remember_address(State(rt): State<AppRuntime>, request: Request, next: Next) -> Response {
+    let token = request
+        .headers()
+        .get("x-peer-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if let Some(ConnectInfo(addr)) = request.extensions().get::<ConnectInfo<SocketAddr>>() {
+        rt.note_address(token, addr.ip().to_canonical().to_string())
+            .await;
+    }
+    next.run(request).await
+}
+
+/// The address of a device that this one is most likely to reach. Devices also announce the
+/// addresses of virtual networks, which only work on the device itself.
+fn best_address(addresses: &[Ipv4Addr], own: &str, known: Option<&str>) -> Option<Ipv4Addr> {
+    let own: Option<Ipv4Addr> = own.parse().ok();
+    let near = |ip: &Ipv4Addr| own.is_some_and(|own| own.octets()[..3] == ip.octets()[..3]);
+    let is_known = |ip: &Ipv4Addr| known.is_some_and(|known| known == ip.to_string());
+    addresses
+        .iter()
+        .copied()
+        .min_by_key(|ip| (!near(ip), !is_known(ip), *ip))
+}
+
 pub fn spawn_p2p_services(runtime: AppRuntime) {
     // 1. Start embedded Axum peer server
     let server_rt = runtime.clone();
     tauri::async_runtime::spawn(async move {
-        let app = Router::new()
-            .route("/health", get(handle_health))
-            .route("/state", get(handle_state))
-            .route("/pair", post(handle_pair))
-            .route("/sync", post(handle_sync))
-            .with_state(server_rt.clone());
+        let app = peer_routes(server_rt.clone());
 
         let addr = SocketAddr::from(([0, 0, 0, 0], server_rt.port));
         match tokio::net::TcpListener::bind(addr).await {
@@ -674,7 +1038,14 @@ pub fn spawn_p2p_services(runtime: AppRuntime) {
                         .get_property_val_str("platform")
                         .unwrap_or("unknown")
                         .to_string();
-                    let Some(ip) = info.get_addresses_v4().into_iter().next() else {
+                    let known = tauri::async_runtime::block_on(async {
+                        let guard = mdns_rt.inner.read().await;
+                        let peer = guard.paired_peers.iter().find(|p| p.device_id == remote_id);
+                        peer.map(|p| p.host.clone())
+                    });
+                    let addresses: Vec<_> = info.get_addresses_v4().into_iter().collect();
+                    let Some(ip) = best_address(&addresses, &detect_local_ipv4(), known.as_deref())
+                    else {
                         continue;
                     };
                     let host = ip.to_string();
@@ -751,11 +1122,14 @@ pub fn spawn_p2p_services(runtime: AppRuntime) {
         }
     });
 
-    // 3. Initial reconnect sync check
+    // 3. Sync check soon after launch, then regularly
     let sync_rt = runtime;
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        sync_rt.reconcile_with_peers().await;
+        loop {
+            sync_rt.reconcile_with_peers().await;
+            tokio::time::sleep(RECONCILE_EVERY).await;
+        }
     });
 }
 
@@ -772,12 +1146,7 @@ async fn handle_state(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     let guard = rt.inner.read().await;
-    let authorized = !token.is_empty()
-        && guard
-            .paired_peers
-            .iter()
-            .any(|p| !p.token.is_empty() && constant_time_eq_str(&p.token, token));
-    if !authorized {
+    if !is_paired_token(&guard.paired_peers, token) {
         return (
             StatusCode::UNAUTHORIZED,
             Json(StateResponse {
@@ -790,7 +1159,11 @@ async fn handle_state(
         StatusCode::OK,
         Json(StateResponse {
             ok: true,
-            active_wallpaper: guard.active_wallpaper.clone(),
+            active_wallpaper: guard
+                .active_wallpaper
+                .as_ref()
+                .filter(|w| !w.local_only)
+                .map(peer_files::for_peers),
         }),
     )
 }
@@ -894,6 +1267,14 @@ async fn handle_pair(
     rt.persist().await;
     rt.emit_snapshot().await;
 
+    // The new device may bring a newer wallpaper for the others. It first has to save the
+    // token in this answer.
+    let rt_sync = rt.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        rt_sync.reconcile_with_peers().await;
+    });
+
     (
         StatusCode::OK,
         Json(PairResponse {
@@ -911,17 +1292,13 @@ async fn handle_sync(
     State(rt): State<AppRuntime>,
     Json(req): Json<SyncRequest>,
 ) -> (StatusCode, Json<serde_json::Value>) {
-    let resolved_sync_url = req.state.item.resolve_url_for_platform(current_platform());
-    if !resolved_sync_url.trim().starts_with("/store/")
-        && let Err(msg) = wallpaper::validate_remote_url(resolved_sync_url)
-    {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "ok": false, "error": msg })),
-        );
-    }
-
-    let (status_err, is_newer, auto_apply, default_target) = {
+    let refuse = |code: StatusCode, error: &str| {
+        (
+            code,
+            Json(serde_json::json!({ "ok": false, "error": error })),
+        )
+    };
+    let (state, on_peer, is_newer, auto_apply, default_target) = {
         let mut guard = rt.inner.write().await;
         let matched_peer = if req.token.is_empty() {
             None
@@ -930,66 +1307,53 @@ async fn handle_sync(
                 .paired_peers
                 .iter()
                 .find(|p| !p.token.is_empty() && constant_time_eq_str(&p.token, &req.token))
+                .cloned()
         };
         let Some(peer) = matched_peer else {
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(serde_json::json!({ "ok": false, "error": "Unauthorized peer token" })),
-            );
+            return refuse(StatusCode::UNAUTHORIZED, "Unauthorized peer token");
         };
-        if peer.device_id != req.state.source_device_id {
-            (
-                Some((
-                    StatusCode::FORBIDDEN,
-                    "Source device ID does not match paired peer token.",
-                )),
-                false,
-                false,
-                "both".to_string(),
-            )
-        } else {
-            let current_ts = guard
-                .active_wallpaper
-                .as_ref()
-                .map(|w| w.timestamp)
-                .unwrap_or(0);
-            let effective_ts = clamp_remote_timestamp(req.state.timestamp, now_ms());
-            let newer = effective_ts > current_ts;
-            if newer {
-                let mut clamped = req.state.clone();
-                clamped.timestamp = effective_ts;
-                guard.active_wallpaper = Some(clamped);
-            }
-            (
-                None,
-                newer,
-                guard.settings.auto_apply,
-                guard.settings.default_remote_target.clone(),
-            )
+        // The paired sender vouches for it; it may have been picked on a device further away.
+        let state = peer_files::received(req.state, &peer.device_id);
+        let on_peer = match peer_files::check_incoming(&state.item, current_platform()) {
+            Ok(on_peer) => on_peer,
+            Err(msg) => return refuse(StatusCode::BAD_REQUEST, &msg),
+        };
+        let newer = peer_files::should_adopt(&guard, &state);
+        // A file still on another device is adopted only after it has been downloaded.
+        if newer && !on_peer {
+            guard.active_wallpaper = Some(state.clone());
         }
+        (
+            state,
+            on_peer,
+            newer,
+            guard.settings.auto_apply,
+            guard.settings.default_remote_target.clone(),
+        )
     };
 
-    if let Some((code, msg)) = status_err {
-        return (
-            code,
-            Json(serde_json::json!({ "ok": false, "error": msg })),
-        );
-    }
-
     if is_newer {
-        let _ = rt.app_handle.emit("wallpaper-synced", req.state.clone());
-        // Respond immediately to the sender while persisting and applying in the background.
+        // Respond immediately to the sender while downloading and applying in the background.
         let rt_bg = rt.clone();
-        let state = req.state;
-        tauri::async_runtime::spawn(async move {
-            rt_bg.persist().await;
-            rt_bg.emit_snapshot().await;
-        });
-        if auto_apply {
-            let rt_apply = rt.clone();
+        if on_peer {
             tauri::async_runtime::spawn(async move {
-                rt_apply.apply_synced_wallpaper(state, default_target).await;
+                rt_bg
+                    .sync_peer_hosted_wallpaper(state, auto_apply, default_target)
+                    .await;
             });
+        } else {
+            rt.emit("wallpaper-synced", state.clone());
+            rt.pass_on(&state);
+            tauri::async_runtime::spawn(async move {
+                rt_bg.persist().await;
+                rt_bg.emit_snapshot().await;
+            });
+            if auto_apply {
+                let rt_apply = rt.clone();
+                tauri::async_runtime::spawn(async move {
+                    rt_apply.apply_synced_wallpaper(state, default_target).await;
+                });
+            }
         }
     }
 
@@ -1000,6 +1364,9 @@ async fn handle_sync(
 }
 
 #[cfg(test)]
+mod chain_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1008,6 +1375,21 @@ mod tests {
         assert!(constant_time_eq_str("secret-token", "secret-token"));
         assert!(!constant_time_eq_str("secret-token", "secret-tokeN"));
         assert!(!constant_time_eq_str("short", "longer"));
+    }
+
+    #[test]
+    fn the_address_on_this_network_is_used() {
+        let ips = |list: &[&str]| {
+            list.iter()
+                .map(|ip| ip.parse().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let pc = ips(&["10.10.10.1", "172.26.64.1", "192.168.1.4"]);
+        let best = |own, known| best_address(&pc, own, known).unwrap().to_string();
+        assert_eq!(best("192.168.1.16", None), "192.168.1.4");
+        assert_eq!(best("192.168.1.16", Some("172.26.64.1")), "192.168.1.4");
+        assert_eq!(best("192.168.7.2", Some("192.168.1.4")), "192.168.1.4");
+        assert_eq!(best_address(&[], "192.168.1.16", None), None);
     }
 
     #[test]
@@ -1037,6 +1419,10 @@ mod tests {
         assert_eq!(clamp_remote_timestamp(now - 5000, now), now - 5000);
         assert_eq!(
             clamp_remote_timestamp(now + 10 * 60_000, now),
+            now + 10 * 60_000
+        );
+        assert_eq!(
+            clamp_remote_timestamp(i64::MAX, now),
             now + MAX_FUTURE_SKEW_MS
         );
     }

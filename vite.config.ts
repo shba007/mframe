@@ -6,6 +6,11 @@ import vueDevTools from 'vite-plugin-vue-devtools'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// The app already ships its files, so there a service worker would only keep serving the
+// previous version after an update. App builds register none, and their `sw.js` removes
+// the one left by older installs.
+const isAppBuild = Boolean(process.env.TAURI_ENV_PLATFORM)
+
 // https://vite.dev/config/
 export default defineConfig({
   staged: {
@@ -103,6 +108,8 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
+      injectRegister: isAppBuild ? false : 'auto',
+      selfDestroying: isAppBuild,
       includeAssets: ['favicon.ico', 'logo.svg', 'logo.png', 'pwa/*.png'],
       manifest: {
         name: 'MFrame',

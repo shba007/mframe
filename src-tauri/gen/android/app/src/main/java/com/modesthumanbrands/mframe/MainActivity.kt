@@ -3,6 +3,7 @@ package com.modesthumanbrands.mframe
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
@@ -13,10 +14,29 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : TauriActivity() {
+  /** Without it Android drops the messages with which devices on the Wi-Fi find each other. */
+  private val discovery by lazy {
+    applicationContext.getSystemService(WifiManager::class.java)
+      .createMulticastLock("mframe-discovery")
+      .apply { setReferenceCounted(false) }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     applyWindowSurfaceColor(resources.configuration)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    discovery.acquire()
+    inFront = true
+  }
+
+  override fun onPause() {
+    inFront = false
+    discovery.release()
+    super.onPause()
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {
@@ -50,5 +70,12 @@ class MainActivity : TauriActivity() {
     val color = if (isNight) Color.parseColor("#0B0B0F") else Color.parseColor("#F3F3F6")
     window.setBackgroundDrawable(ColorDrawable(color))
     window.decorView.setBackgroundColor(color)
+  }
+
+  companion object {
+    /** Whether Android lets the app open another screen now. */
+    @Volatile
+    var inFront = false
+      private set
   }
 }

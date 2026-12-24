@@ -1,104 +1,139 @@
-import { ref, watch } from 'vue'
-import { useLocalStorage } from '@vueuse/core'
+import { computed, ref, watch } from 'vue'
+import { useIntervalFn } from '@vueuse/core'
+import { getVersion } from '@tauri-apps/api/app'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { relaunch } from '@tauri-apps/plugin-process'
-import { isTauriRuntime } from '@/services/native'
+import {
+  checkAndroidUpdate,
+  installAndroidUpdate,
+  isTauriRuntime,
+  onUpdateProgress,
+} from '@/services/native'
 import { useWallpaperStore } from '@/stores/wallpaper'
 import { useAppNotification } from '@/composables/useAppNotification'
 
 const PENDING_UPDATE_KEY = 'mframe-pending-update-version'
+/** The desktop app can run in the tray for weeks, so a check at launch is not enough. */
+const CHECK_EVERY = 6 * 60 * 60 * 1000
 
-export interface UseAppUpdaterOptions {
-  checkOnStartup?: boolean
-}
+// Shared, so that Settings and the update message show the same.
+const currentVersion = ref<string | null>(null)
+const isChecking = ref(false)
+const isDownloading = ref(false)
+const isReadyToInstall = ref(false)
+const isApplying = ref(false)
+const showToast = ref(false)
+const progress = ref(0)
+const error = ref<string | null>(null)
+const version = ref<string | null>(null)
+/** Android only: the download starts when the user asks for it. */
+const downloadSize = ref(0)
+let pendingUpdate: Update | null = null
 
-export function useAppUpdater(options: UseAppUpdaterOptions = { checkOnStartup: true }) {
+/**
+ * Finds new versions at launch and every few hours.
+ *
+ * Desktop downloads them silently and installs on Apply, or at the next launch after Later.
+ * Android first says that there is one. It downloads on Update and opens Android's installer,
+ * because only the user can confirm an installation there.
+ */
+export function useAppUpdater(options: { checkOnStartup?: boolean } = {}) {
   const store = useWallpaperStore()
   const notify = useAppNotification()
-  const pendingVersion = useLocalStorage<string | null>(PENDING_UPDATE_KEY, null)
 
-  const isChecking = ref(false)
-  const isDownloading = ref(false)
-  const isReadyToInstall = ref(false)
-  const isApplying = ref(false)
-  const showToast = ref(false)
-  const progress = ref(0)
-  const error = ref<string | null>(null)
-  const pendingUpdate = ref<Update | null>(null)
-  const version = ref<string | null>(null)
+  const isAndroid = computed(() => store.platform === 'android')
+  const isSupported = () =>
+    isTauriRuntime() && store.isPlatformLoaded && (store.isDesktop || isAndroid.value)
 
-  const isDesktopNative = () => isTauriRuntime() && store.isDesktop
+  async function applyDesktop() {
+    if (!pendingUpdate) return
+    // Before installing: on Windows that ends the app, and a failed update must not be
+    // tried again at every launch.
+    localStorage.removeItem(PENDING_UPDATE_KEY)
+    await pendingUpdate.install()
+    await relaunch()
+  }
 
-  const applyUpdate = async () => {
-    if (!pendingUpdate.value || isApplying.value) return
+  async function applyAndroid() {
+    progress.value = 0
+    const stop = await onUpdateProgress((percent) => (progress.value = percent))
+    try {
+      await installAndroidUpdate()
+    } finally {
+      stop()
+    }
+  }
+
+  async function applyUpdate() {
+    if (isApplying.value) return
     isApplying.value = true
     error.value = null
-
     try {
-      await pendingUpdate.value.install()
-      pendingVersion.value = null
-      await relaunch()
+      await (isAndroid.value ? applyAndroid() : applyDesktop())
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      error.value = msg
-      notify.showToast(`Update failed: ${msg}`, 'error')
+      error.value = err instanceof Error ? err.message : String(err)
+      showToast.value = false
+      notify.showToast(`Update: ${error.value}`, 'error')
+    } finally {
       isApplying.value = false
     }
   }
 
-  const dismissToast = () => {
-    // Keep pendingVersion stored so the next startup applies it automatically.
+  function dismissToast() {
     showToast.value = false
+    if (version.value && !isAndroid.value) {
+      localStorage.setItem(PENDING_UPDATE_KEY, version.value)
+    }
   }
 
-  const checkAndAutoDownload = async () => {
-    if (!isDesktopNative() || isChecking.value || isDownloading.value) return
+  async function downloadDesktop(update: Update) {
+    isDownloading.value = true
+    progress.value = 0
+    let downloaded = 0
+    let total = 0
+    await update.download((event) => {
+      if (event.event === 'Started') total = event.data.contentLength ?? 0
+      else if (event.event === 'Progress') {
+        downloaded += event.data.chunkLength
+        if (total > 0) progress.value = Math.round((downloaded / total) * 100)
+      } else progress.value = 100
+    })
+  }
+
+  /** Resolves to whether there is a new version, or null if that could not be found out. */
+  async function checkForUpdate(atLaunch = false): Promise<boolean | null> {
+    if (!isSupported() || isChecking.value || isApplying.value) return null
     isChecking.value = true
     error.value = null
-
     try {
-      const update = await check()
-
-      if (!update?.available) {
-        pendingUpdate.value = null
-        pendingVersion.value = null
+      const update = isAndroid.value ? await checkAndroidUpdate() : await check()
+      if (!update) {
+        pendingUpdate = null
         isReadyToInstall.value = false
         showToast.value = false
-        return
+        return false
       }
-
-      pendingUpdate.value = update
+      if (isReadyToInstall.value && version.value === update.version) {
+        showToast.value = true
+        return true
+      }
+      if ('download' in update) {
+        await downloadDesktop(update)
+        pendingUpdate = update
+      } else {
+        downloadSize.value = update.size
+      }
       version.value = update.version
-
-      // Download silently in the background, then prompt the user with Apply / Later.
-      isDownloading.value = true
-      progress.value = 0
-
-      let downloaded = 0
-      let contentLength = 0
-
-      await update.download((event) => {
-        switch (event.event) {
-          case 'Started':
-            contentLength = event.data.contentLength ?? 0
-            break
-          case 'Progress':
-            downloaded += event.data.chunkLength
-            if (contentLength > 0) {
-              progress.value = Math.round((downloaded / contentLength) * 100)
-            }
-            break
-          case 'Finished':
-            progress.value = 100
-            break
-        }
-      })
-
-      pendingVersion.value = update.version
       isReadyToInstall.value = true
-      showToast.value = true
+      if (atLaunch && localStorage.getItem(PENDING_UPDATE_KEY) === update.version) {
+        await applyUpdate()
+      } else {
+        showToast.value = true
+      }
+      return true
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err)
+      return null
     } finally {
       isChecking.value = false
       isDownloading.value = false
@@ -106,21 +141,25 @@ export function useAppUpdater(options: UseAppUpdaterOptions = { checkOnStartup: 
   }
 
   if (options.checkOnStartup) {
-    // Wait until native snapshot resolves so Android never invokes desktop updater.
-    const stop = watch(
+    const { resume } = useIntervalFn(() => void checkForUpdate(), CHECK_EVERY, {
+      immediate: false,
+    })
+    // The platform is known once the native snapshot is there.
+    watch(
       () => store.isPlatformLoaded,
-      (loaded) => {
-        if (!loaded) return
-        stop()
-        if (isDesktopNative()) {
-          void checkAndAutoDownload()
-        }
+      async (loaded) => {
+        if (!loaded || !isSupported()) return
+        resume()
+        currentVersion.value = await getVersion().catch(() => null)
+        await checkForUpdate(true)
       },
       { immediate: true },
     )
   }
 
   return {
+    isAndroid,
+    currentVersion,
     isChecking,
     isDownloading,
     isReadyToInstall,
@@ -129,7 +168,8 @@ export function useAppUpdater(options: UseAppUpdaterOptions = { checkOnStartup: 
     progress,
     error,
     version,
-    checkAndAutoDownload,
+    downloadSize,
+    checkForUpdate,
     applyUpdate,
     dismissToast,
   }

@@ -18,11 +18,15 @@ export interface WallpaperItem {
   tags?: string[]
   palette?: string[]
   sha256?: string | null
+  /** A looping MP4 or WebM shown in place of the still image. */
+  video?: string | null
 }
 
 export interface WallpaperRegistry {
   version: string
   name: string
+  /** Inline SVG markup for the collection's tab. Drawn as a single-colour mask. */
+  icon?: string | null
   updatedAt: string
   items: WallpaperItem[]
 }
@@ -56,6 +60,7 @@ export interface AppSettings {
 }
 
 export interface RegistryStatus {
+  icon?: string | null
   url: string
   name: string
   count: number

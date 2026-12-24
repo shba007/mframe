@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import { useWallpaperStore } from '@/stores/wallpaper'
 import { useAppNotification } from '@/composables/useAppNotification'
-import { isLocalFilePath, stripQuotes } from '@/services/native'
+import { useAppUpdater } from '@/composables/useAppUpdater'
+import { getStartup, isLocalFilePath, setStartup, stripQuotes } from '@/services/native'
 
 const store = useWallpaperStore()
 const notify = useAppNotification()
+const { currentVersion, isChecking, isDownloading, checkForUpdate } = useAppUpdater()
 
 const deviceName = ref('')
 const registryUrls = ref<string[]>(['/store/curated.json'])
@@ -15,6 +17,28 @@ const newRegistryUrl = ref('')
 const autoApply = ref(true)
 const defaultRemoteTarget = ref('both')
 const hydrated = ref(false)
+const startWithWindows = ref(false)
+
+onMounted(async () => {
+  startWithWindows.value = await getStartup().catch(() => false)
+})
+
+async function lookForUpdate() {
+  const found = await checkForUpdate()
+  if (found === false) notify.showToast('MFrame is up to date')
+  else if (found === null) notify.showToast('Could not check for updates', 'error')
+}
+
+async function toggleStartup(event: Event) {
+  const enabled = (event.target as HTMLInputElement).checked
+  try {
+    await setStartup(enabled)
+    startWithWindows.value = enabled
+  } catch (error) {
+    ;(event.target as HTMLInputElement).checked = startWithWindows.value
+    notify.showToast(String(error), 'error')
+  }
+}
 
 watch(
   () => store.snapshot?.settings,
@@ -183,8 +207,28 @@ async function handleReloadRegistries() {
             <input v-model="autoApply" type="checkbox" class="shrink-0" />
           </label>
 
+          <label
+            v-if="store.platform === 'windows'"
+            class="flex cursor-pointer items-center justify-between gap-3 px-4 py-3.5"
+          >
+            <div>
+              <p class="text-sm font-medium text-text-primary">Start with Windows</p>
+              <p class="text-xs text-text-secondary">
+                Opens in the tray, so video wallpapers resume and syncs arrive after a restart
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              class="shrink-0"
+              :checked="startWithWindows"
+              @change="toggleStartup"
+            />
+          </label>
+
           <div class="px-4 py-3.5">
-            <label class="mf-label mb-1.5 block">Wallpaper target (apply &amp; incoming syncs)</label>
+            <label class="mf-label mb-1.5 block"
+              >Wallpaper target (apply &amp; incoming syncs)</label
+            >
             <select
               v-model="defaultRemoteTarget"
               class="w-full rounded-[8px] border border-border-subtle bg-surface-elevated px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none"
@@ -194,6 +238,23 @@ async function handleReloadRegistries() {
               <option value="home">Home screen (Android)</option>
               <option value="lock">Lock screen (Android)</option>
             </select>
+          </div>
+
+          <div v-if="currentVersion" class="flex items-center justify-between gap-3 px-4 py-3.5">
+            <div>
+              <p class="text-sm font-medium text-text-primary">MFrame {{ currentVersion }}</p>
+              <p class="text-xs text-text-secondary">New versions are found automatically</p>
+            </div>
+            <button
+              type="button"
+              :disabled="isChecking"
+              class="shrink-0 cursor-pointer rounded-[8px] border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs font-medium text-text-primary transition-colors duration-150 hover:border-accent hover:text-accent disabled:opacity-60"
+              @click="lookForUpdate"
+            >
+              {{
+                isDownloading ? 'Downloading...' : isChecking ? 'Checking...' : 'Check for updates'
+              }}
+            </button>
           </div>
         </div>
       </section>

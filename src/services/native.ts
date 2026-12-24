@@ -82,11 +82,17 @@ export function isLocalFilePath(raw: string): boolean {
   return /^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith('\\\\') || trimmed.startsWith('/')
 }
 
+/** A file that lives on a paired device; only the native side can download it. */
+export function isPeerFileUrl(url: string): boolean {
+  return url.startsWith('mframe-peer:')
+}
+
 /**
  * Converts local filesystem paths / `file://` URIs into Tauri asset URLs so
  * images referenced by local registries render inside the WebView.
  */
 export function resolveImageSrc(url: string): string {
+  if (isPeerFileUrl(url)) return ''
   if (!isTauriRuntime()) return url
   const trimmed = stripQuotes(url)
   if (!isLocalFilePath(trimmed)) return trimmed
@@ -107,6 +113,11 @@ export function resolveImageSrc(url: string): string {
 
 export function hasDualVariants(item: WallpaperItem): boolean {
   return Boolean(item.variants?.landscape?.trim() && item.variants?.portrait?.trim())
+}
+
+/** A live wallpaper has a loop to play; every other one is a static picture. */
+export function isLiveItem(item: WallpaperItem): boolean {
+  return Boolean(item.video?.trim())
 }
 
 export function inferOrientation(item: WallpaperItem): WallpaperOrientation {
@@ -135,6 +146,15 @@ export function resolveVariantUrl(item: WallpaperItem, isDesktop: boolean): stri
 
 export function resolveItemImageSrc(item: WallpaperItem, isDesktop: boolean): string {
   return resolveImageSrc(resolveVariantUrl(item, isDesktop))
+}
+
+export async function getStartup(): Promise<boolean> {
+  if (!isTauriRuntime()) return false
+  return invoke<boolean>('get_startup')
+}
+
+export async function setStartup(enabled: boolean): Promise<void> {
+  if (isTauriRuntime()) await invoke('set_startup', { enabled })
 }
 
 export async function fetchRegistry(url: string): Promise<WallpaperRegistry> {
@@ -212,6 +232,24 @@ export async function regeneratePairingPin(): Promise<AppSnapshot> {
 export async function syncNow(): Promise<AppSnapshot> {
   if (!isTauriRuntime()) return loadBrowserSnapshot()
   return invoke<AppSnapshot>('sync_now')
+}
+
+export interface AndroidUpdate {
+  version: string
+  size: number
+}
+
+export async function checkAndroidUpdate(): Promise<AndroidUpdate | null> {
+  return invoke<AndroidUpdate | null>('check_android_update')
+}
+
+/** Downloads the newest version and opens Android's installer, where the user confirms it. */
+export async function installAndroidUpdate(): Promise<void> {
+  return invoke('install_android_update')
+}
+
+export async function onUpdateProgress(handler: (percent: number) => void): Promise<UnlistenFn> {
+  return listen<number>('app-update-progress', (event) => handler(event.payload))
 }
 
 export async function onSnapshotUpdated(

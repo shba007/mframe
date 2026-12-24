@@ -19,3 +19,12 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Called by name from Rust (src-tauri/src/live.rs).
+-keep class com.modesthumanbrands.mframe.LiveWallpaper {
+    public static *** show(...);
+    public static *** cleanUp(...);
+}
+-keep class com.modesthumanbrands.mframe.AppInstaller {
+    public static *** open(...);
+}

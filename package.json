@@ -1,6 +1,6 @@
 {
   "name": "mframe",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "private": true,
   "description": "MFrame — local peer-to-peer wallpaper changer & sync app (Windows + Android)",
   "license": "GPL-3.0-only",

@@ -7,8 +7,6 @@ import { useAppNotification } from '@/composables/useAppNotification'
 
 export const DEFAULT_REGISTRY_URL = '/store/curated.json'
 
-export type OrientationFilter = 'all' | 'fits' | 'landscape' | 'portrait'
-
 export const useWallpaperStore = defineStore('wallpaper', () => {
   const notifications = useAppNotification()
 
@@ -33,15 +31,19 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
   const onlineCount = computed(() => snapshot.value?.peers.filter((p) => p.online).length ?? 0)
 
   // Shared by the gallery and the preview, so next/previous follows what is on screen.
-  const orientationFilter = ref<OrientationFilter>('all')
+  // A collection is one registry, keyed by its URL; `null` shows everything.
+  const collectionFilter = ref<string | null>(null)
+  const itemSources = ref<Record<string, string>>({})
+  const collections = computed(() => registryStatuses.value.filter((entry) => entry.count > 0))
+  const activeCollection = computed(() =>
+    collections.value.some((entry) => entry.url === collectionFilter.value)
+      ? collectionFilter.value
+      : null,
+  )
   const filteredItems = computed(() => {
-    const filter = orientationFilter.value
-    if (filter === 'all') return items.value
-    const wanted = filter === 'fits' ? (isDesktop.value ? 'landscape' : 'portrait') : filter
-    return items.value.filter((item) => {
-      const ori = native.inferOrientation(item)
-      return ori === 'universal' || ori === wanted
-    })
+    const url = activeCollection.value
+    if (url === null) return items.value
+    return items.value.filter((item) => itemSources.value[item.id] === url)
   })
 
   // Natural image sizes keyed by image src, filled in as images load.
@@ -73,6 +75,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
 
     const merged: WallpaperItem[] = []
     const seen = new Set<string>()
+    const sources: Record<string, string> = {}
     const statuses: RegistryStatus[] = []
     let firstError: string | null = null
 
@@ -86,6 +89,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
         for (const item of reg.items) {
           if (!seen.has(item.id)) {
             seen.add(item.id)
+            sources[item.id] = url
             merged.push(item)
             addedCount++
           }
@@ -93,6 +97,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
         statuses.push({
           url,
           name: reg.name || url,
+          icon: reg.icon,
           count: addedCount,
           error: null,
         })
@@ -110,6 +115,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     })
 
     items.value = merged
+    itemSources.value = sources
     registryStatuses.value = statuses
     registryError.value = firstError
     if (firstError) {
@@ -287,7 +293,9 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     isDesktop,
     pairedCount,
     onlineCount,
-    orientationFilter,
+    collectionFilter,
+    collections,
+    activeCollection,
     filteredItems,
     imageSizes,
     rememberImageSize,

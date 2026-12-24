@@ -30,6 +30,18 @@ pub struct WallpaperItem {
     pub palette: Vec<String>,
     #[serde(default)]
     pub sha256: Option<String>,
+    /// A looping MP4 or WebM shown in place of the still image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<String>,
+}
+
+impl WallpaperItem {
+    pub fn video_source(&self) -> Option<&str> {
+        self.video
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
 }
 
 impl WallpaperItem {
@@ -55,6 +67,8 @@ impl WallpaperItem {
 pub struct WallpaperRegistry {
     pub version: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub updated_at: String,
     pub items: Vec<WallpaperItem>,
 }
@@ -71,6 +85,30 @@ pub struct ActiveWallpaperState {
     pub source_device_id: String,
     pub source_device_name: String,
     pub target: String,
+    /// Names this pick on every device it reaches, so it is adopted and passed on once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_id: Option<String>,
+    /// The paired device this came from. In a chain that is not the device it was picked on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_device_id: Option<String>,
+    /// Picked for this device alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_only: bool,
+}
+
+impl ActiveWallpaperState {
+    pub fn key(&self) -> String {
+        self.sync_id
+            .clone()
+            .unwrap_or_else(|| format!("{}:{}", self.source_device_id, self.timestamp))
+    }
+
+    /// The same order on every device, also for two picks in the same millisecond, so all
+    /// of them settle on one wallpaper.
+    pub fn is_newer_than(&self, other: &Self) -> bool {
+        let (mine, theirs) = (self.key(), other.key());
+        mine != theirs && (self.timestamp, mine) > (other.timestamp, theirs)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

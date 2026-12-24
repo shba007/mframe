@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>MFrame video wallpaper</title>
+<style>
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+  }
+  video {
+    width: 100vw;
+    height: 100vh;
+    object-fit: cover;
+  }
+</style>
+<video autoplay muted loop playsinline></video>
+<script>
+  // The desktop video wallpaper. The app sets the file and pauses it while it is covered.
+  const video = document.querySelector('video')
+  window.show = (path) => {
+    window.__MFRAME_VIDEO__ = path
+    video.src = window.__TAURI_INTERNALS__.convertFileSrc(path)
+    video.play().catch(() => {})
+  }
+  window.setPaused = (paused) => {
+    if (paused) video.pause()
+    else video.play().catch(() => {})
+  }
+  if (window.__MFRAME_VIDEO__) window.show(window.__MFRAME_VIDEO__)
+</script>

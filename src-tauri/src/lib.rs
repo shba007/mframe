@@ -1,5 +1,10 @@
+mod android_update;
+mod live;
 mod models;
 mod p2p;
+mod peer_files;
+#[cfg(desktop)]
+mod shell;
 mod wallpaper;
 
 use std::sync::Arc;
@@ -8,12 +13,11 @@ use tauri::{Manager, State};
 use tokio::sync::RwLock;
 
 use models::{
-    current_platform, now_ms, ActiveWallpaperState, AppSnapshot, PairRequest, PairResponse,
-    PairedPeerRecord, WallpaperItem, WallpaperProgress, WallpaperRegistry,
+    AppSnapshot, PairRequest, PairResponse, PairedPeerRecord, WallpaperItem, WallpaperProgress,
+    WallpaperRegistry, current_platform, now_ms,
 };
-use tauri::Emitter;
 use p2p::{
-    generate_totp, load_persisted, spawn_p2p_services, AppRuntime, RuntimeInner, DEFAULT_PORT,
+    AppRuntime, DEFAULT_PORT, RuntimeInner, generate_totp, load_persisted, spawn_p2p_services,
 };
 
 #[tauri::command]
@@ -22,13 +26,17 @@ async fn get_app_snapshot(rt: State<'_, AppRuntime>) -> Result<AppSnapshot, Stri
 }
 
 #[tauri::command]
-async fn fetch_registry(rt: State<'_, AppRuntime>, url: String) -> Result<WallpaperRegistry, String> {
+async fn fetch_registry(
+    app: tauri::AppHandle,
+    rt: State<'_, AppRuntime>,
+    url: String,
+) -> Result<WallpaperRegistry, String> {
     let cleaned = wallpaper::strip_quotes(&url);
     if let Some(local_path) = wallpaper::resolve_local_file_path(cleaned) {
         let bytes = wallpaper::read_local_file_limited(&local_path, 5 * 1024 * 1024).await?;
         let mut registry = serde_json::from_slice::<WallpaperRegistry>(&bytes)
             .map_err(|e| format!("Invalid registry JSON schema: {e}"))?;
-        let scope = rt.app_handle.asset_protocol_scope();
+        let scope = app.asset_protocol_scope();
         if let Some(parent) = local_path.parent() {
             let _ = scope.allow_directory(parent, true);
         }
@@ -49,6 +57,10 @@ async fn fetch_registry(rt: State<'_, AppRuntime>, url: String) -> Result<Wallpa
                     *p = wallpaper::resolve_registry_item_url(&local_path, p);
                     allow_item_path(p);
                 }
+            }
+            if let Some(video) = &mut item.video {
+                *video = wallpaper::resolve_registry_item_url(&local_path, video);
+                allow_item_path(video);
             }
         }
         return Ok(registry);
@@ -86,7 +98,6 @@ async fn apply_wallpaper(
     if !is_local_item && !is_bundled_asset {
         wallpaper::validate_remote_url(&resolved_url)?;
     }
-    let effective_sync = sync_to_peers && !is_local_item;
 
     let title = item.title.clone();
     let item_id = item.id.clone();
@@ -98,45 +109,38 @@ async fn apply_wallpaper(
         &item.id,
         item.sha256.as_deref(),
         &rt.cache_dir,
-        Some(&rt.app_handle),
+        rt.app_handle.as_ref(),
         &title,
     )
     .await?;
 
-    let (device_id, device_name, has_peers) = {
-        let g = rt.inner.read().await;
-        (
-            g.settings.device_id.clone(),
-            g.settings.device_name.clone(),
-            !g.paired_peers.is_empty(),
-        )
-    };
-
-    let now = now_ms();
-    // When syncing to paired peers, coordinate a shared moment so all screens flip together.
-    let apply_at_ms = if effective_sync && has_peers {
-        Some(now + 1800)
-    } else {
-        None
-    };
-
-    let active = ActiveWallpaperState {
-        item: item.clone(),
-        timestamp: now,
-        apply_at_ms,
-        source_device_id: device_id,
-        source_device_name: device_name,
-        target: target.clone(),
-    };
-
-    rt.sync_gen
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // A video that cannot be played fails the apply before anything has changed.
+    if live::SUPPORTED
+        && let Some(source) = item.video_source()
     {
-        let mut guard = rt.inner.write().await;
-        guard.active_wallpaper = Some(active.clone());
+        rt.emit(
+            "wallpaper-progress",
+            WallpaperProgress {
+                id: Some(item_id.clone()),
+                title: title.clone(),
+                stage: "Preparing video...".to_string(),
+                progress: 70,
+            },
+        );
+        live::prepare(
+            &rt.http_client,
+            rt.app_handle.as_ref(),
+            &rt.cache_dir,
+            &item.id,
+            source,
+            None,
+        )
+        .await?;
     }
 
-    if effective_sync {
+    let active = rt.pick(item, target.clone(), sync_to_peers).await;
+
+    if sync_to_peers {
         let rt_broadcast = rt.inner().clone();
         let active_broadcast = active.clone();
         tauri::async_runtime::spawn(async move {
@@ -150,10 +154,10 @@ async fn apply_wallpaper(
         rt_persist.emit_snapshot().await;
     });
 
-    if let Some(target_ms) = apply_at_ms {
+    if let Some(target_ms) = active.apply_at_ms {
         let remaining = (target_ms - now_ms()).min(3000);
         if remaining > 0 {
-            let _ = rt.app_handle.emit(
+            rt.emit(
                 "wallpaper-progress",
                 WallpaperProgress {
                     id: Some(item_id.clone()),
@@ -166,7 +170,7 @@ async fn apply_wallpaper(
         }
     }
 
-    let _ = rt.app_handle.emit(
+    rt.emit(
         "wallpaper-progress",
         WallpaperProgress {
             id: Some(item_id.clone()),
@@ -175,18 +179,16 @@ async fn apply_wallpaper(
             progress: 88,
         },
     );
-    let target_clone = target.clone();
-    let status_msg =
-        tokio::task::spawn_blocking(move || wallpaper::apply_native_wallpaper(&prepared, &target_clone))
-            .await
-            .map_err(|e| format!("Wallpaper worker panicked: {e}"))??;
-    let _ = rt.app_handle.emit(
+    let status_msg = rt.show(&active, prepared, &target).await?;
+    rt.emit(
         "wallpaper-progress",
         WallpaperProgress {
             id: Some(item_id),
             title,
-            stage: if effective_sync {
+            stage: if active.apply_at_ms.is_some() {
                 "Applied & synced".to_string()
+            } else if sync_to_peers {
+                "Wallpaper updated · no paired devices".to_string()
             } else {
                 "Wallpaper updated".to_string()
             },
@@ -269,7 +271,10 @@ async fn pair_device(
 }
 
 #[tauri::command]
-async fn unpair_device(rt: State<'_, AppRuntime>, device_id: String) -> Result<AppSnapshot, String> {
+async fn unpair_device(
+    rt: State<'_, AppRuntime>,
+    device_id: String,
+) -> Result<AppSnapshot, String> {
     {
         let mut guard = rt.inner.write().await;
         guard.paired_peers.retain(|p| p.device_id != device_id);
@@ -341,6 +346,14 @@ async fn sync_now(rt: State<'_, AppRuntime>) -> Result<AppSnapshot, String> {
     Ok(rt.snapshot().await)
 }
 
+#[cfg(desktop)]
+fn is_video_playing() -> bool {
+    #[cfg(target_os = "windows")]
+    return live::is_active();
+    #[cfg(not(target_os = "windows"))]
+    false
+}
+
 fn build_http_client() -> reqwest::Client {
     let builder = reqwest::Client::builder()
         .user_agent("MFrame")
@@ -353,9 +366,9 @@ fn build_http_client() -> reqwest::Client {
     let builder = {
         let mut root_store = rustls::RootCertStore::empty();
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let tls_config = rustls::ClientConfig::builder_with_provider(
-            std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
-        )
+        let tls_config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
         .with_safe_default_protocol_versions()
         .expect("rustls default protocol versions")
         .with_root_certificates(root_store)
@@ -379,6 +392,26 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
 
+    // One copy only: the app can be running in the tray. This plugin must come first.
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                shell::show_main(app)
+            }))
+            .on_window_event(|window, event| {
+                // A video wallpaper needs the app running, so closing only hides it.
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                    && window.label() == "main"
+                    && live::SUPPORTED
+                    && is_video_playing()
+                {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            });
+    }
+
     builder
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
@@ -400,33 +433,84 @@ pub fn run() {
                 .unwrap_or_else(|_| app_data_dir.join("cache"))
                 .join("wallpapers");
             let state_file = app_data_dir.join("state.json");
-            let persisted = load_persisted(&state_file);
+            #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
+            let mut persisted = load_persisted(&state_file);
+
+            // Phones set up before they could play videos get the live collection once.
+            // Removing it afterwards sticks.
+            #[cfg(target_os = "android")]
+            let live_added = app_data_dir.join("live-collection-added");
+            #[cfg(target_os = "android")]
+            if !live_added.exists() {
+                let urls = &mut persisted.settings.registry_urls;
+                if !urls.iter().any(|url| url == p2p::LIVE_REGISTRY_URL) {
+                    urls.push(p2p::LIVE_REGISTRY_URL.to_string());
+                }
+            }
 
             let http_client = build_http_client();
 
             let initial_name = persisted.settings.device_name.clone();
             let (mdns_name_tx, _) = tokio::sync::watch::channel(initial_name);
 
+            let inner = Arc::new(RwLock::new(RuntimeInner {
+                settings: persisted.settings,
+                paired_peers: persisted.paired_peers,
+                discovered: std::collections::HashMap::new(),
+                active_wallpaper: persisted.active_wallpaper,
+                totp: generate_totp(),
+            }));
+            let files = peer_files::PeerFiles {
+                inner: inner.clone(),
+                client: http_client.clone(),
+                cache_dir: cache_dir.clone(),
+                busy: Default::default(),
+            };
             let runtime = AppRuntime {
-                inner: Arc::new(RwLock::new(RuntimeInner {
-                    settings: persisted.settings,
-                    paired_peers: persisted.paired_peers,
-                    discovered: std::collections::HashMap::new(),
-                    active_wallpaper: persisted.active_wallpaper,
-                    totp: generate_totp(),
-                })),
+                inner,
+                files,
+                failed_sync: Default::default(),
+                #[cfg(test)]
+                shown: Default::default(),
                 http_client,
                 state_file,
                 cache_dir,
-                app_handle: app.handle().clone(),
+                app_handle: Some(app.handle().clone()),
                 port: DEFAULT_PORT,
                 pair_limiter: Arc::new(tokio::sync::Mutex::new(p2p::PairRateLimiter::default())),
                 mdns_name_tx,
                 sync_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                peer_fetch_lock: Arc::new(tokio::sync::Mutex::new(())),
             };
 
             spawn_p2p_services(runtime.clone());
+            #[cfg(target_os = "android")]
+            {
+                let runtime = runtime.clone();
+                tauri::async_runtime::spawn(async move {
+                    if !live_added.exists() {
+                        runtime.persist().await;
+                        let _ = tokio::fs::write(&live_added, "").await;
+                    }
+                });
+            }
             app.manage(runtime);
+
+            #[cfg(desktop)]
+            {
+                shell::create_tray(app.handle())?;
+                if std::env::args().any(|a| a == shell::HIDDEN_ARG)
+                    && let Some(window) = app.get_webview_window("main")
+                {
+                    let _ = window.hide();
+                }
+            }
+            #[cfg(target_os = "windows")]
+            {
+                // Off the main thread: creating a window there would deadlock.
+                let handle = app.handle().clone();
+                std::thread::spawn(move || live::restore(&handle));
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -438,6 +522,12 @@ pub fn run() {
             update_settings,
             regenerate_pairing_pin,
             sync_now,
+            android_update::check_android_update,
+            android_update::install_android_update,
+            #[cfg(desktop)]
+            shell::get_startup,
+            #[cfg(desktop)]
+            shell::set_startup,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
