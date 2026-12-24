@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { ROOT } from '../lib/registry.mjs'
-import { sniffFormat } from './raster.mjs'
+import { sniffFormat } from '../lib/raster.mjs'
 
 // The app refuses larger pictures too.
 export const MAX_BYTES = 50 * 1024 * 1024

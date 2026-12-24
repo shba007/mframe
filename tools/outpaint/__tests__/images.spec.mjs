@@ -2,7 +2,13 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { compose, findCopy } from '../composite.mjs'
 import { BARS, drawCanvas, planLayout } from '../plan.mjs'
-import { decodeImage, encodePng, exifOrientation, resizeImage, sniffFormat } from '../raster.mjs'
+import {
+  decodeImage,
+  encodePng,
+  exifOrientation,
+  resizeImage,
+  sniffFormat,
+} from '../../lib/raster.mjs'
 import { checkPainted, checkResult } from '../verify.mjs'
 import { encodeAs, fakeModel, hasFfmpeg, scene } from './helpers.mjs'
 

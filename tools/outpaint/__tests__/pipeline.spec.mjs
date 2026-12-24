@@ -3,11 +3,11 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import { FatalError, MODEL, paintCanvas, requireModel } from '../model.mjs'
+import { FatalError, MODEL, paintCanvas, requireModel } from '../../lib/image-server.mjs'
 import { processRegistry, validateRegistry } from '../pipeline.mjs'
-import { decodeImage, encodePng } from '../raster.mjs'
+import { decodeImage, encodePng } from '../../lib/raster.mjs'
 import { loadSource } from '../source.mjs'
-import { createBackup, lockStore, readJson, writeJson } from '../store.mjs'
+import { createBackup, lockStore, readJson, writeJson } from '../../lib/files.mjs'
 import { fakeModel, hasFfmpeg, scene, tempDir } from './helpers.mjs'
 
 const quiet = () => {}
@@ -207,9 +207,9 @@ describe('registries and files', () => {
   })
 
   it('allows one run at a time and takes over the lock of a crashed one', () => {
-    const lock = path.join(dir, '.outpaint.lock')
+    const lock = path.join(dir, '.tools.lock')
     fs.writeFileSync(lock, String(process.ppid))
-    expect(() => lockStore(dir)).toThrow(/Another outpaint run/)
+    expect(() => lockStore(dir)).toThrow(/Another tool is working/)
     fs.writeFileSync(lock, '999999999')
     lockStore(dir)()
     expect(fs.existsSync(lock)).toBe(false)

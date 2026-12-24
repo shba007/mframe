@@ -10,9 +10,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { LOCAL_STORE_DIR, resolveRegistryFile } from './lib/registry.mjs'
 import { HELP, parseArgs } from './outpaint/args.mjs'
-import { requireModel } from './outpaint/model.mjs'
+import { requireModel } from './lib/image-server.mjs'
 import { processRegistry } from './outpaint/pipeline.mjs'
-import { createBackup, lockStore } from './outpaint/store.mjs'
+import { createBackup, lockStore } from './lib/files.mjs'
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2))

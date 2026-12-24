@@ -18,7 +18,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { ROOT, loadSourceBytes, resolveRegistryFile } from './lib/registry.mjs'
+import { FFMPEG } from './lib/ffmpeg.mjs'
+import { loadSourceBytes, resolveRegistryFile } from './lib/registry.mjs'
 
 const WIDTH = 1920
 const HEIGHT = 1080
@@ -26,12 +27,6 @@ const FPS = 30
 const DEFAULT_CROSSFADE = 1.5
 // The app refuses larger videos.
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024
-
-// FFMPEG wins, then a copy unpacked into tools/bin, then whatever is on PATH.
-const BUNDLED = path.join(ROOT, 'tools', 'bin', 'ffmpeg.exe')
-const FFMPEG =
-  process.env.FFMPEG ||
-  (process.platform === 'win32' && fs.existsSync(BUNDLED) ? BUNDLED : 'ffmpeg')
 
 function parseArgs(argv) {
   const opts = {
@@ -115,6 +110,8 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2))
   const { name, file, outFile, assetDir } = resolveRegistryFile(opts.registry)
   if (!fs.existsSync(file)) throw new Error(`Registry file not found: ${file}`)
+  // Resizing and fading would blur its pixels and break its exact loop.
+  if (name === 'pixel') throw new Error('Pixel art is made by tools/pixel.mjs, not by this tool.')
 
   const source = JSON.parse(fs.readFileSync(file, 'utf8'))
   if (!Array.isArray(source.items)) throw new Error(`Registry JSON missing "items" array: ${file}`)

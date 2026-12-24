@@ -29,7 +29,7 @@ export function readJson(file, fallback) {
 
 /** Only one run at a time may change the store. A lock left by a crash is taken over. */
 export function lockStore(dir) {
-  const file = path.join(dir, '.outpaint.lock')
+  const file = path.join(dir, '.tools.lock')
   fs.mkdirSync(dir, { recursive: true })
   const alive = (pid) => {
     try {
@@ -42,7 +42,7 @@ export function lockStore(dir) {
   if (fs.existsSync(file)) {
     const pid = Number(fs.readFileSync(file, 'utf8'))
     if (pid > 0 && pid !== process.pid && alive(pid))
-      throw new Error(`Another outpaint run is active (process ${pid}).`)
+      throw new Error(`Another tool is working in the store (process ${pid}).`)
     fs.rmSync(file, { force: true })
   }
   fs.writeFileSync(file, String(process.pid), { flag: 'wx' })

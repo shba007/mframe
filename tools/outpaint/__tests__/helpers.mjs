@@ -2,7 +2,7 @@ import { spawnSync, execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { decodeImage, encodePng } from '../raster.mjs'
+import { decodeImage, encodePng } from '../../lib/raster.mjs'
 
 export const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0
 

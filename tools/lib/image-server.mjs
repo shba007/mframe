@@ -1,5 +1,6 @@
 /** Talks to the image server. The model is fixed. */
 export const MODEL = 'minimax-h3-image-33.1b-q3-k-m-uncensored'
+export const CUTOUT_MODEL = 'sam2.1-hiera-large'
 
 const MAX_RESPONSE = 80 * 1024 * 1024
 
@@ -52,4 +53,37 @@ export async function paintCanvas({ apiBase, apiKey, timeoutMs }, { png, prompt,
   const base64 = body?.data?.[0]?.b64_json
   if (typeof base64 !== 'string' || !base64) throw new Error('The image server sent no picture')
   return Buffer.from(base64, 'base64')
+}
+
+async function postJson({ apiBase, apiKey, timeoutMs }, route, body) {
+  const resp = await fetch(`${apiBase}${route}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authorize(apiKey) },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  if (!resp.ok) {
+    const text = (await resp.text().catch(() => '')).slice(0, 300)
+    throw new Error(`The image server answered HTTP ${resp.status}: ${text}`)
+  }
+  return resp.json()
+}
+
+/** Paints a new picture from a description. The same seed gives the same picture. */
+export async function paintScene(server, { prompt, size, seed }) {
+  const body = { model: MODEL, prompt, size, seed, n: 1, response_format: 'b64_json' }
+  const { data } = await postJson(server, '/images/generations', body)
+  if (!data?.[0]?.b64_json) throw new Error('The image server sent no picture')
+  return Buffer.from(data[0].b64_json, 'base64')
+}
+
+/** Finds the thing at a `point` [x, y] or in a `box` [left, top, right, bottom], in pixels. */
+export async function cutOut(server, { png, point, box }) {
+  const { class_map: map } = await postJson(server, '/images/segmentations', {
+    model: CUTOUT_MODEL,
+    image: `data:image/png;base64,${png.toString('base64')}`,
+    ...(box ? { box } : { point }),
+  })
+  if (typeof map !== 'string') throw new Error('The image server sent no cut-out')
+  return Buffer.from(map.split(',')[1], 'base64')
 }
