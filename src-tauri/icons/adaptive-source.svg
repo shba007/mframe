@@ -1,52 +1,12 @@
 <svg width="1024" height="1024" viewBox="0 0 108 108" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <clipPath id="mf-adaptive-clip">
-      <rect x="30" y="30" width="48" height="48" rx="12" />
-    </clipPath>
-    <linearGradient id="mf-adaptive-bg" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#18181B" />
-      <stop offset="1" stop-color="#0D0D0F" />
-    </linearGradient>
-    <linearGradient id="mf-adaptive-blue" x1="56" y1="36" x2="74" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#60A5FA" />
-      <stop offset="1" stop-color="#2563EB" />
-    </linearGradient>
-    <linearGradient id="mf-adaptive-ridge" x1="30" y1="54" x2="78" y2="78" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#3F3F46" />
-      <stop offset="1" stop-color="#27272A" />
-    </linearGradient>
-  </defs>
-
-  <!-- Full-bleed dark canvas for Android adaptive masks & maskable PWA icons -->
-  <rect width="108" height="108" fill="url(#mf-adaptive-bg)" />
-
-  <!-- Subtle synced frame echo strictly inside 66x66 adaptive safe zone -->
-  <rect
-    x="26.5"
-    y="26.5"
-    width="48"
-    height="48"
-    rx="12"
-    stroke="#3F3F46"
-    stroke-width="2.2"
-    stroke-opacity="0.75"
+  <!-- Layered frames: a wallpaper in front, the next one behind it -->
+  <rect width="108" height="108" fill="#6172FF" />
+  <g transform="translate(54 54) scale(.82) translate(-54 -54)">
+  <path fill="#0B0B0F" d="M37 27.5h34a3 3 0 0 1 0 6H37a3 3 0 0 1 0-6Z" />
+  <path
+    fill="#0B0B0F"
+    fill-rule="evenodd"
+    d="M35 38h38a9 9 0 0 1 9 9v24a9 9 0 0 1-9 9H35a9 9 0 0 1-9-9V47a9 9 0 0 1 9-9Zm6.5 6.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM36 73.5h36.5a2.4 2.4 0 0 0 1.9-3.8L64.2 55.3a2.8 2.8 0 0 0-4.5-.1l-8 10.3-3.6-4a2.8 2.8 0 0 0-4.2.1l-9.8 8.1a2.4 2.4 0 0 0 1.9 3.8Z"
   />
-
-  <!-- Primary editorial frame artwork -->
-  <g clip-path="url(#mf-adaptive-clip)">
-    <rect x="30" y="30" width="48" height="48" fill="#F4F4F2" />
-    <circle cx="65" cy="44.5" r="7.2" fill="url(#mf-adaptive-blue)" />
-    <path d="M42 78L62 54L82 78H42Z" fill="url(#mf-adaptive-ridge)" />
-    <path d="M26 78L46.5 49.5L67 78H26Z" fill="#111111" />
   </g>
-
-  <rect
-    x="30"
-    y="30"
-    width="48"
-    height="48"
-    rx="12"
-    stroke="#F4F4F2"
-    stroke-width="2.2"
-  />
 </svg>

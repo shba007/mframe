@@ -1,56 +1,10 @@
 <svg width="512" height="512" viewBox="0 0 108 108" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <clipPath id="mf-frame-clip">
-      <rect x="26" y="26" width="56" height="56" rx="14" />
-    </clipPath>
-    <linearGradient id="mf-bg" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#18181B" />
-      <stop offset="1" stop-color="#0D0D0F" />
-    </linearGradient>
-    <linearGradient id="mf-blue" x1="56" y1="32" x2="78" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#60A5FA" />
-      <stop offset="1" stop-color="#2563EB" />
-    </linearGradient>
-    <linearGradient id="mf-ridge-back" x1="26" y1="54" x2="82" y2="82" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#3F3F46" />
-      <stop offset="1" stop-color="#27272A" />
-    </linearGradient>
-  </defs>
-
-  <!-- Outer rounded matte obsidian squircle -->
-  <rect width="108" height="108" rx="24" fill="url(#mf-bg)" />
-
-  <!-- Subtle secondary offset frame (symbolizes P2P synced screens) -->
-  <rect
-    x="22"
-    y="22"
-    width="56"
-    height="56"
-    rx="14"
-    stroke="#3F3F46"
-    stroke-width="2.5"
-    stroke-opacity="0.7"
-  />
-
-  <!-- Primary crisp editorial frame artwork -->
-  <g clip-path="url(#mf-frame-clip)">
-    <rect x="26" y="26" width="56" height="56" fill="#F4F4F2" />
-    <!-- Signature electric blue sun / sync orb -->
-    <circle cx="67" cy="43" r="8.5" fill="url(#mf-blue)" />
-    <!-- Rear mountain ridge -->
-    <path d="M40 82L63 54L86 82H40Z" fill="url(#mf-ridge-back)" />
-    <!-- Foreground sharp peak -->
-    <path d="M22 82L45 49L68 82H22Z" fill="#111111" />
-  </g>
-
-  <!-- Outer crisp frame stroke -->
-  <rect
-    x="26"
-    y="26"
-    width="56"
-    height="56"
-    rx="14"
-    stroke="#F4F4F2"
-    stroke-width="2.5"
+  <!-- Layered frames: a wallpaper in front, the next one behind it -->
+  <circle cx="54" cy="54" r="54" fill="#6172FF" />
+  <path fill="#0B0B0F" d="M37 27.5h34a3 3 0 0 1 0 6H37a3 3 0 0 1 0-6Z" />
+  <path
+    fill="#0B0B0F"
+    fill-rule="evenodd"
+    d="M35 38h38a9 9 0 0 1 9 9v24a9 9 0 0 1-9 9H35a9 9 0 0 1-9-9V47a9 9 0 0 1 9-9Zm6.5 6.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM36 73.5h36.5a2.4 2.4 0 0 0 1.9-3.8L64.2 55.3a2.8 2.8 0 0 0-4.5-.1l-8 10.3-3.6-4a2.8 2.8 0 0 0-4.2.1l-9.8 8.1a2.4 2.4 0 0 0 1.9 3.8Z"
   />
 </svg>

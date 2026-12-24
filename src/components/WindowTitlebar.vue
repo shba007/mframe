@@ -33,6 +33,16 @@ async function toggleFullscreen() {
   isFullscreen.value = next
 }
 
+async function minimizeWindow() {
+  if (!isDesktopTauri.value) return
+  await getCurrentWindow().minimize()
+}
+
+async function toggleMaximize() {
+  if (!isDesktopTauri.value) return
+  await getCurrentWindow().toggleMaximize()
+}
+
 async function closeWindow() {
   if (!isDesktopTauri.value) return
   await getCurrentWindow().close()
@@ -56,36 +66,52 @@ onMounted(() => {
 </script>
 
 <template>
+  <!-- Double-clicking the drag region maximizes; Tauri handles that itself. -->
   <div
     v-if="isVisible"
     data-tauri-drag-region
-    class="fixed inset-x-0 top-0 z-40 flex h-8 select-none items-center justify-between border-b border-border-subtle bg-canvas pl-3"
-    @dblclick="toggleFullscreen"
+    class="fixed inset-x-0 top-0 z-40 flex h-8 select-none items-center justify-between bg-canvas pl-3"
   >
-    <img src="/logo.svg" alt="MFrame" class="pointer-events-none h-4 w-4 shrink-0 rounded-[4px]" />
+    <img src="/logo.svg" alt="MFrame" class="pointer-events-none h-4 w-4 shrink-0" />
 
     <div class="flex h-full items-center">
       <button
         type="button"
-        aria-label="Enter fullscreen"
-        title="Fullscreen (F11 / Esc to exit)"
-        class="flex h-full w-[46px] cursor-pointer items-center justify-center text-text-muted transition-colors duration-150 hover:bg-black/8 hover:text-text-primary dark:hover:bg-white/10"
-        @click.stop="toggleFullscreen"
+        aria-label="Minimize window"
+        title="Minimize"
+        class="flex h-full w-[46px] cursor-pointer items-center justify-center text-text-primary/55 transition-colors duration-150 hover:bg-black/8 hover:text-text-primary dark:hover:bg-white/10"
+        @click.stop="minimizeWindow"
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"
           class="h-2.5 w-2.5"
-          viewBox="0 0 24 24"
+          viewBox="0 0 10 10"
           fill="none"
           stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
+          stroke-width="1"
+          shape-rendering="crispEdges"
         >
-          <path d="M15 3h6v6" />
-          <path d="M9 21H3v-6" />
-          <path d="m21 3-7 7" />
-          <path d="m3 21 7-7" />
+          <path d="M0 5.5h10" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        aria-label="Maximize or restore window"
+        title="Maximize"
+        class="flex h-full w-[46px] cursor-pointer items-center justify-center text-text-primary/55 transition-colors duration-150 hover:bg-black/8 hover:text-text-primary dark:hover:bg-white/10"
+        @click.stop="toggleMaximize"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          class="h-2.5 w-2.5"
+          viewBox="0 0 10 10"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1"
+          shape-rendering="crispEdges"
+        >
+          <path d="M.5 .5h9v9h-9z" />
         </svg>
       </button>
 
@@ -93,21 +119,18 @@ onMounted(() => {
         type="button"
         aria-label="Close window"
         title="Close"
-        class="flex h-full w-[46px] cursor-pointer items-center justify-center text-text-muted transition-colors duration-150 hover:bg-danger hover:text-white"
+        class="flex h-full w-[46px] cursor-pointer items-center justify-center text-text-primary/55 transition-colors duration-150 hover:bg-danger hover:text-white"
         @click.stop="closeWindow"
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"
           class="h-2.5 w-2.5"
-          viewBox="0 0 24 24"
+          viewBox="0 0 10 10"
           fill="none"
           stroke="currentColor"
-          stroke-width="2.2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
+          stroke-width="1"
         >
-          <path d="M18 6 6 18" />
-          <path d="m6 6 12 12" />
+          <path d="m.5 .5 9 9M9.5 .5l-9 9" />
         </svg>
       </button>
     </div>
