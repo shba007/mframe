@@ -1,0 +1,400 @@
+{
+  "id": "linden-lane",
+  "title": "Linden Lane",
+  "category": "Pixel Art",
+  "tags": ["Pixel Art", "Daytime", "Tree", "Leaves", "Wind", "Live"],
+  "seed": 7,
+  "colors": 80,
+  "seconds": 8,
+  "fps": 12,
+  "shapes": {
+    "landscape": {
+      "seed": 7,
+      "prompt": "A wide quiet country lane in early autumn, seen from standing height. A broad dry dusty pale sand-coloured gravel road fills the bottom left and centre of the picture and runs away to the left into the distance, matte and sunlit, with soft grey tree shade across it and small orange fallen leaves; no water. Low dry-stone walls and rough olive grass verges line both sides of the road. On the right stands one huge full linden tree behind the wall, its whole round crown visible below the top edge, with sky above it. The crown is built from many separate rounded clusters of leaves: each cluster has a pale golden-olive lit upper edge, an olive middle and a deep green shadow below, with dark gaps between the clusters. A small old stone barn with a slate roof and russet bushes stand far away on the left. Low hazy hills. Soft afternoon sun from the upper left, pale beige and grey-blue sky with large flat ragged cloud bands, muted olive, ochre, beige and warm stone colours.",
+      "layers": {
+        "crown": {
+          "polygon": [
+            [0.43, 0.36],
+            [0.455, 0.31],
+            [0.485, 0.23],
+            [0.495, 0.15],
+            [0.535, 0.09],
+            [0.585, 0.03],
+            [0.65, 0],
+            [0.8, 0],
+            [0.865, 0.05],
+            [0.892, 0.09],
+            [0.892, 0.155],
+            [0.935, 0.19],
+            [0.965, 0.25],
+            [0.965, 0.335],
+            [0.992, 0.39],
+            [0.992, 0.535],
+            [0.955, 0.56],
+            [0.955, 0.6],
+            [0.945, 0.67],
+            [0.9, 0.7],
+            [0.86, 0.72],
+            [0.62, 0.712],
+            [0.55, 0.69],
+            [0.51, 0.655],
+            [0.47, 0.635],
+            [0.46, 0.53],
+            [0.43, 0.48]
+          ],
+          "notColors": ["#e8e0c8", "#d8ccc8", "#c8c0b8", "#9aa8b0", "#b0b8b8"]
+        },
+        "sky": {
+          "polygon": [
+            [0, 0],
+            [1, 0],
+            [1, 0.68],
+            [0.49, 0.67],
+            [0.41, 0.665],
+            [0.395, 0.625],
+            [0.365, 0.615],
+            [0.345, 0.583],
+            [0.26, 0.583],
+            [0.242, 0.615],
+            [0.2, 0.61],
+            [0.175, 0.6],
+            [0.13, 0.615],
+            [0.123, 0.665],
+            [0, 0.66]
+          ],
+          "without": ["crown"],
+          "flat": {
+            "merge": 0.015
+          }
+        },
+        "russet": {
+          "parts": [
+            {
+              "polygon": [
+                [0.13, 0.615],
+                [0.175, 0.605],
+                [0.2, 0.62],
+                [0.243, 0.63],
+                [0.243, 0.68],
+                [0.13, 0.68]
+              ]
+            },
+            {
+              "polygon": [
+                [0.3, 0.65],
+                [0.345, 0.632],
+                [0.392, 0.632],
+                [0.395, 0.68],
+                [0.3, 0.68]
+              ]
+            }
+          ],
+          "without": ["sky"]
+        },
+        "lane": {
+          "polygon": [
+            [0.34, 0.7],
+            [0.41, 0.69],
+            [0.385, 0.75],
+            [0.37, 0.8],
+            [0.42, 0.84],
+            [0.5, 0.9],
+            [0.6, 0.955],
+            [0.75, 1],
+            [0, 1],
+            [0, 0.9],
+            [0.1, 0.82],
+            [0.2, 0.75]
+          ]
+        },
+        "verge": {
+          "polygon": [
+            [0, 0.83],
+            [0.06, 0.78],
+            [0.2, 0.72],
+            [0.3, 0.69],
+            [0.34, 0.69],
+            [0.2, 0.75],
+            [0.1, 0.82],
+            [0, 0.89]
+          ],
+          "without": ["lane"]
+        },
+        "bank": {
+          "polygon": [
+            [0.385, 0.76],
+            [0.41, 0.735],
+            [0.42, 0.79],
+            [0.5, 0.83],
+            [0.6, 0.88],
+            [0.72, 0.92],
+            [0.76, 0.86],
+            [0.83, 0.91],
+            [1, 0.96],
+            [1, 1],
+            [0.75, 1]
+          ],
+          "without": ["lane"]
+        }
+      },
+      "effects": [
+        {
+          "type": "clouds",
+          "layer": "sky",
+          "behind": ["crown"],
+          "drift": 8
+        },
+        {
+          "type": "canopy",
+          "layer": "crown",
+          "size": 9,
+          "amount": 2.6
+        },
+        {
+          "type": "sway",
+          "layer": "russet",
+          "amount": 1.4,
+          "clump": [5, 5],
+          "behind": false,
+          "flutter": 0.3
+        },
+        {
+          "type": "sway",
+          "layer": "verge",
+          "amount": 1.4,
+          "clump": [4, 7],
+          "bend": true,
+          "behind": false,
+          "flutter": 0.2
+        },
+        {
+          "type": "sway",
+          "layer": "bank",
+          "amount": 1.8,
+          "clump": [4, 9],
+          "bend": true,
+          "behind": false,
+          "flutter": 0.2
+        },
+        {
+          "type": "litter",
+          "layer": "lane",
+          "still": 70,
+          "moving": 22,
+          "travel": [16, 150],
+          "colors": ["#b0662a", "#c98a3a", "#8a4a26", "#a58a3e"]
+        },
+        {
+          "type": "particles",
+          "name": "leaves",
+          "sprite": "leaf",
+          "from": "crown",
+          "count": 24,
+          "travel": [240, 120],
+          "wobble": [7, 3],
+          "colors": ["#b0662a", "#c98a3a", "#8a4a26", "#a58a3e"]
+        },
+        {
+          "type": "particles",
+          "name": "near-leaves",
+          "sprite": "big-leaf",
+          "count": 7,
+          "area": [-0.35, 0.2, 0.6, 0.7],
+          "travel": [520, 170],
+          "wobble": [9, 2],
+          "tumble": 4,
+          "colors": ["#b0662a", "#c98a3a", "#8a4a26", "#a58a3e"]
+        }
+      ]
+    },
+    "portrait": {
+      "seed": 7,
+      "prompt": "A tall view of a quiet country lane in early autumn seen from standing height. The upper third is open sky. In the middle on the right stands one huge full linden tree in daylight, its whole crown visible. The crown is built from many separate rounded clusters of leaves: each cluster has a pale sage-gold lit upper edge, an olive middle and a deep green shadow below, with dark gaps between the clusters. A small old stone barn with a slate roof stands far down the lane on the left. The lower third is the wide smooth pale worn paving of the lane coming towards the viewer, with scattered small fallen leaves and a low dry-stone wall at the side. Soft hazy afternoon sun from the upper left, pale beige and grey-blue sky with large flat ragged cloud bands, muted sage, olive, beige and warm stone colours, far hills fading into haze.",
+      "layers": {
+        "crown": {
+          "polygon": [
+            [0.6, 0.235],
+            [0.8, 0.235],
+            [0.92, 0.285],
+            [1, 0.325],
+            [1, 0.69],
+            [0.93, 0.69],
+            [0.9, 0.74],
+            [0.52, 0.74],
+            [0.5, 0.68],
+            [0.43, 0.68],
+            [0.35, 0.665],
+            [0.265, 0.66],
+            [0.27, 0.615],
+            [0.33, 0.61],
+            [0.25, 0.595],
+            [0.29, 0.545],
+            [0.225, 0.51],
+            [0.205, 0.41],
+            [0.23, 0.375],
+            [0.3, 0.372],
+            [0.28, 0.345],
+            [0.35, 0.305],
+            [0.43, 0.31],
+            [0.42, 0.295],
+            [0.5, 0.27]
+          ],
+          "notColors": ["#e6ece6", "#f8f0d8", "#c6d2c8", "#b8c6c0"]
+        },
+        "sky": {
+          "polygon": [
+            [0, 0],
+            [1, 0],
+            [1, 0.68],
+            [0.41, 0.665],
+            [0.3, 0.655],
+            [0.25, 0.645],
+            [0.07, 0.637],
+            [0, 0.62]
+          ],
+          "without": ["crown"],
+          "flat": {
+            "merge": 0.015
+          }
+        },
+        "bush": {
+          "polygon": [
+            [0, 0.62],
+            [0.07, 0.63],
+            [0.14, 0.7],
+            [0.1, 0.73],
+            [0, 0.725]
+          ],
+          "without": ["sky"]
+        },
+        "russet": {
+          "polygon": [
+            [0.31, 0.742],
+            [0.34, 0.71],
+            [0.41, 0.708],
+            [0.43, 0.71],
+            [0.47, 0.68],
+            [0.53, 0.68],
+            [0.54, 0.742]
+          ],
+          "without": ["crown"]
+        },
+        "lane": {
+          "polygon": [
+            [0.14, 0.757],
+            [0.25, 0.757],
+            [0.55, 0.8],
+            [1, 0.88],
+            [1, 1],
+            [0.1, 1],
+            [0.12, 0.88],
+            [0.17, 0.8]
+          ]
+        },
+        "verge": {
+          "polygon": [
+            [0, 0.79],
+            [0.13, 0.757],
+            [0.17, 0.79],
+            [0.12, 0.88],
+            [0.09, 1],
+            [0, 1]
+          ],
+          "without": ["lane"]
+        },
+        "bank": {
+          "polygon": [
+            [0.47, 0.775],
+            [0.68, 0.785],
+            [1, 0.82],
+            [1, 0.875],
+            [0.55, 0.8]
+          ],
+          "without": ["lane"]
+        }
+      },
+      "effects": [
+        {
+          "type": "clouds",
+          "layer": "sky",
+          "behind": ["crown"],
+          "drift": 8
+        },
+        {
+          "type": "canopy",
+          "layer": "crown",
+          "size": 9,
+          "amount": 2.6
+        },
+        {
+          "type": "sway",
+          "layer": "bush",
+          "amount": 1.6,
+          "clump": [6, 5],
+          "behind": false,
+          "flutter": 0.3
+        },
+        {
+          "type": "sway",
+          "layer": "russet",
+          "amount": 1.4,
+          "clump": [5, 5],
+          "behind": false,
+          "flutter": 0.3
+        },
+        {
+          "type": "sway",
+          "layer": "verge",
+          "amount": 1.6,
+          "clump": [4, 9],
+          "bend": true,
+          "behind": false,
+          "flutter": 0.2
+        },
+        {
+          "type": "sway",
+          "layer": "bank",
+          "amount": 1.4,
+          "clump": [4, 8],
+          "bend": true,
+          "behind": false,
+          "flutter": 0.2
+        },
+        {
+          "type": "litter",
+          "layer": "lane",
+          "still": 80,
+          "moving": 26,
+          "travel": [14, 120],
+          "colors": ["#b0662a", "#c98a3a", "#8a4a26", "#a58a3e"]
+        },
+        {
+          "type": "particles",
+          "name": "leaves",
+          "sprite": "leaf",
+          "from": "crown",
+          "count": 22,
+          "travel": [150, 190],
+          "wobble": [7, 3],
+          "colors": ["#b0662a", "#c98a3a", "#8a4a26", "#a58a3e"]
+        },
+        {
+          "type": "particles",
+          "name": "near-leaves",
+          "sprite": "big-leaf",
+          "count": 7,
+          "area": [-0.7, 0.3, 0.4, 0.7],
+          "travel": [380, 240],
+          "wobble": [9, 2],
+          "tumble": 4,
+          "colors": ["#b0662a", "#c98a3a", "#8a4a26", "#a58a3e"]
+        }
+      ]
+    }
+  },
+  "wind": {
+    "gusts": 2,
+    "length": 230,
+    "slant": 0.3
+  }
+}

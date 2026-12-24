@@ -36,6 +36,12 @@ jobs:
       - name: ⚙️ Build Artifact
         run: bun run build
 
+      # The wallpaper tools and their tests read and write pictures and videos with it.
+      - name: 🎞️ Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
       - name: ✅ Test Code
         run: bun run test:unit
 
