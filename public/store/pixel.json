@@ -1,7 +1,0 @@
-{
-  "version": "1.0.0",
-  "name": "Pixel Art",
-  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linejoin=\"miter\"><path d=\"M4 20v-7h3v-3h3V7h4v3h3v3h3v7z\"/><path d=\"M10 20v-4h4v4\"/></svg>",
-  "updatedAt": "2026-12-24T12:00:00Z",
-  "items": []
-}

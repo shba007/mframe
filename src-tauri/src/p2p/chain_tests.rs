@@ -144,6 +144,8 @@ impl Device {
             sha256: None,
             video,
             portrait_video,
+            variations: Vec::new(),
+            default_choice: None,
         };
         self.pick_item(item, true).await;
         let mut files = vec![wide, tall];

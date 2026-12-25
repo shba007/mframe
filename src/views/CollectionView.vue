@@ -6,11 +6,13 @@ import { useWallpaperStore } from '@/stores/wallpaper'
 import CollectionIcon from '@/components/CollectionIcon.vue'
 import MotionBadge from '@/components/MotionBadge.vue'
 import { ALL_ICON } from '@/utils/collectionIcon'
-import { hasDualVariants, isLiveItem, resolveItemImageSrc } from '@/services/native'
-import { formatAspectRatio, itemSize } from '@/utils/aspectRatio'
+import { resolveImageSrc } from '@/services/native'
+import { formatAspectRatio, variationSize } from '@/utils/aspectRatio'
+import { pick, useScreenRatio, variationsOf } from '@/utils/variations'
 import type { WallpaperItem } from '@/types/app'
 
 const store = useWallpaperStore()
+const screenRatio = useScreenRatio()
 const failedImages = ref<Set<string>>(new Set())
 
 const tabs = computed(() => [
@@ -52,8 +54,10 @@ const layout = computed(() => {
   const heights = Array.from({ length: columns }, () => 0)
 
   const tiles = store.filteredItems.map((item) => {
-    const src = resolveItemImageSrc(item, store.isDesktop)
-    const size = itemSize(item, store.isDesktop, store.imageSizes[src])
+    // Always the best version for this screen, whatever was chosen in the preview.
+    const shown = pick(item, screenRatio.value)
+    const src = resolveImageSrc(shown.url)
+    const size = variationSize(shown, store.imageSizes[src])
     // Extreme panoramas and strips are trimmed so no tile dominates.
     const shape = Math.min(2.4, Math.max(0.45, size.width / size.height))
     const column = heights.indexOf(Math.min(...heights))
@@ -63,6 +67,8 @@ const layout = computed(() => {
     heights[column] = y + height + gap
     return {
       item,
+      shown,
+      more: variationsOf(item).length - 1,
       src,
       ratio: formatAspectRatio(size),
       style: {
@@ -213,12 +219,16 @@ function markImageFailed(id: string) {
             <p
               class="mt-0.5 truncate text-[9px] font-medium uppercase tracking-[0.08em] text-white/70"
             >
-              {{ tile.item.category }} · {{ tile.ratio
-              }}<template v-if="hasDualVariants(tile.item)"> · Dual</template>
+              {{ tile.item.category }} · {{ tile.ratio }}
             </p>
           </div>
 
-          <MotionBadge :live="isLiveItem(tile.item)" class="absolute right-2 top-2" />
+          <MotionBadge
+            :live="tile.shown.motion === 'live'"
+            :style-id="tile.shown.style"
+            :more="tile.more"
+            class="absolute right-2 top-2"
+          />
 
           <template v-if="isActive(tile.item)">
             <span

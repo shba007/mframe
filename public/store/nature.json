@@ -1,0 +1,237 @@
+{
+  "version": "2",
+  "id": "nature",
+  "name": "Nature",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m3 20 6-11 4 7 2-3 6 7z\"/><circle cx=\"17\" cy=\"6\" r=\"2\"/></svg>",
+  "updatedAt": "2026-12-24T15:07:29.055Z",
+  "items": [
+    {
+      "id": "alpine-valley-glow",
+      "title": "Alpine Valley Glow",
+      "author": "Unsplash",
+      "tags": ["Valley", "Mountains"],
+      "palette": ["#1f2e2b", "#456358", "#7c9487", "#c4b6a4", "#ebe5dc"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "3:2",
+          "width": 3840,
+          "height": 2563,
+          "url": "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "ocean-shore-nocturne",
+      "title": "Ocean Shore Horizon",
+      "author": "Unsplash",
+      "tags": ["Ocean", "Coast"],
+      "palette": ["#1f4e63", "#4c89a3", "#8cb6c4", "#d6ccb8", "#f4f0e8"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "3:2",
+          "width": 3840,
+          "height": 2553,
+          "url": "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "emerald-forest-mist",
+      "title": "Emerald Mist Pines",
+      "author": "Unsplash",
+      "tags": ["Forest", "Mist"],
+      "palette": ["#12211b", "#223b2f", "#3e5f4b", "#718f78", "#c2cfc3"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "3:2",
+          "width": 3840,
+          "height": 2560,
+          "url": "https://images.unsplash.com/photo-1448375240586-882707db888b?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "deep-teal-canyon",
+      "title": "Deep Teal Peaks",
+      "author": "Unsplash",
+      "tags": ["Peaks", "Alpine"],
+      "palette": ["#141c24", "#2c3d4c", "#586e7d", "#9aa9b2", "#dfe4e6"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "3:2",
+          "width": 3840,
+          "height": 2560,
+          "url": "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "neon-rain-alley",
+      "title": "Midnight Rain Glow",
+      "author": "Unsplash",
+      "tags": ["Stars", "Alpine", "Night"],
+      "palette": ["#121826", "#23304a", "#455a7c", "#8ea1be", "#e2e7f0"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "3:2",
+          "width": 3840,
+          "height": 2562,
+          "url": "https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "aurora-night-sky",
+      "title": "Nordic Aurora Veil",
+      "author": "Unsplash",
+      "tags": ["Aurora", "Night"],
+      "palette": ["#0c1b22", "#163d44", "#2c7a72", "#6cc49e", "#c9eee0"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "3:2",
+          "width": 3840,
+          "height": 2560,
+          "url": "https://images.unsplash.com/photo-1531366936337-7c912a4589a7?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "minimal-dark-dunes",
+      "title": "Obsidian Desert Dunes",
+      "author": "Unsplash",
+      "tags": ["Forest", "Minimal"],
+      "palette": ["#19211d", "#2e3c34", "#55685a", "#8fa092", "#d8ddd6"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "2:3",
+          "width": 3840,
+          "height": 5760,
+          "url": "https://images.unsplash.com/photo-1509316975850-ff9c5deb0cd9?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "calm-ocean-dusk",
+      "title": "Still Water Dusk",
+      "author": "Unsplash",
+      "tags": ["Ocean", "Aerial", "Teal"],
+      "palette": ["#063b45", "#0c5c69", "#3c97a3", "#c8c5ba", "#eef3f4"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "9:16",
+          "width": 3840,
+          "height": 6834,
+          "url": "https://images.unsplash.com/photo-1505118380757-91f5f5632de0?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "live-aurora-veil",
+      "title": "Aurora Veil",
+      "author": "Mixkit",
+      "source": "https://mixkit.co/free-stock-video/northern-lights-of-blue-and-green-colors-in-the-night-4038/",
+      "license": "Mixkit Stock Video Free License",
+      "licenseUrl": "https://mixkit.co/license/#videoFree",
+      "tags": ["Aurora", "Night", "Blue"],
+      "variations": [
+        {
+          "motion": "live",
+          "style": "real",
+          "aspect": "16:9",
+          "width": 1920,
+          "height": 1080,
+          "url": "https://assets.mixkit.co/videos/4038/4038-thumb-720-0.jpg",
+          "video": "https://assets.mixkit.co/videos/4038/4038-1080.mp4",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "live-rain-on-the-lake",
+      "title": "Rain on the Lake",
+      "author": "Mixkit",
+      "source": "https://mixkit.co/free-stock-video/rain-falling-on-the-water-of-a-lake-seen-up-18312/",
+      "license": "Mixkit Stock Video Free License",
+      "licenseUrl": "https://mixkit.co/license/#videoFree",
+      "tags": ["Rain", "Lake", "Ripples"],
+      "variations": [
+        {
+          "motion": "live",
+          "style": "real",
+          "aspect": "16:9",
+          "width": 1920,
+          "height": 1080,
+          "url": "https://assets.mixkit.co/videos/18312/18312-thumb-720-1.jpg",
+          "video": "https://assets.mixkit.co/videos/18312/18312-1080.mp4",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "live-forest-waterfall",
+      "title": "Forest Waterfall",
+      "author": "Mixkit",
+      "source": "https://mixkit.co/free-stock-video/waterfall-in-forest-2213/",
+      "license": "Mixkit Stock Video Free License",
+      "licenseUrl": "https://mixkit.co/license/#videoFree",
+      "tags": ["Waterfall", "Forest", "Mist"],
+      "variations": [
+        {
+          "motion": "live",
+          "style": "real",
+          "aspect": "16:9",
+          "width": 1920,
+          "height": 1080,
+          "url": "https://assets.mixkit.co/videos/2213/2213-thumb-720-0.jpg",
+          "video": "https://assets.mixkit.co/videos/2213/2213-1080.mp4",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "live-drifting-clouds",
+      "title": "Drifting Clouds",
+      "author": "Mixkit",
+      "source": "https://mixkit.co/free-stock-video/white-clouds-moving-across-a-clear-blue-sky-51102/",
+      "license": "Mixkit Stock Video Free License",
+      "licenseUrl": "https://mixkit.co/license/#videoFree",
+      "tags": ["Clouds", "Timelapse", "Blue"],
+      "variations": [
+        {
+          "motion": "live",
+          "style": "real",
+          "aspect": "16:9",
+          "width": 1920,
+          "height": 1080,
+          "url": "https://assets.mixkit.co/videos/51102/51102-thumb-720-0.jpg",
+          "video": "https://assets.mixkit.co/videos/51102/51102-1080.mp4",
+          "origin": "original"
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,75 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use serde::{Deserialize, Serialize};
+
+/// Width by height of this device's screen, as reported by the app's window. 0 until then.
+static SCREEN: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+
+pub fn set_screen(width: u32, height: u32) {
+    // A phone can be held sideways while it reports; its wallpaper is still an upright one.
+    let (width, height) = if is_phone(current_platform()) {
+        (width.min(height), width.max(height))
+    } else {
+        (width, height)
+    };
+    SCREEN[0].store(width, Ordering::Relaxed);
+    SCREEN[1].store(height, Ordering::Relaxed);
+}
+
+fn is_phone(platform: &str) -> bool {
+    matches!(platform, "android" | "ios")
+}
+
+/// The shape of the screen, or the usual one for devices of this kind.
+fn screen_ratio(platform: &str) -> f64 {
+    let [width, height] = [0, 1].map(|i| f64::from(SCREEN[i].load(Ordering::Relaxed)));
+    if platform == current_platform() && width > 0.0 && height > 0.0 {
+        width / height
+    } else if is_phone(platform) {
+        9.0 / 20.0
+    } else {
+        16.0 / 9.0
+    }
+}
+
+/// One version of a wallpaper. See `src/utils/variations.ts`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Variation {
+    pub motion: String,
+    pub style: String,
+    pub aspect: String,
+    pub width: u32,
+    pub height: u32,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
+impl Variation {
+    fn ratio(&self) -> Option<f64> {
+        let (w, h) = if self.width > 0 && self.height > 0 {
+            (f64::from(self.width), f64::from(self.height))
+        } else {
+            let (w, h) = self.aspect.split_once(':')?;
+            (w.parse().ok()?, h.parse().ok()?)
+        };
+        (w > 0.0 && h > 0.0).then(|| w / h)
+    }
+}
+
+/// Which version an item shows when nobody chose one.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VariationChoice {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect: Option<String>,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,9 +85,13 @@ pub struct WallpaperVariants {
 pub struct WallpaperItem {
     pub id: String,
     pub title: String,
+    #[serde(default)]
     pub author: String,
+    #[serde(default)]
     pub resolution: String,
+    #[serde(default)]
     pub category: String,
+    #[serde(default)]
     pub url: String,
     #[serde(default)]
     pub orientation: Option<String>,
@@ -36,6 +111,11 @@ pub struct WallpaperItem {
     /// The same loop composed for a phone's screen. Phones play `video` without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portrait_video: Option<String>,
+    /// In a registry all versions; in an active wallpaper the shapes of the chosen one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variations: Vec<Variation>,
+    #[serde(default, rename = "default", skip_serializing_if = "Option::is_none")]
+    pub default_choice: Option<VariationChoice>,
 }
 
 fn filled(value: &Option<String>) -> Option<&str> {
@@ -51,10 +131,33 @@ impl WallpaperItem {
         filled(&self.portrait_video)
     }
 
+    /// The shape closest to the screen of a `platform` device. None for items from older
+    /// versions of the app, which only know a wide and a tall one.
+    fn shape_for(&self, platform: &str) -> Option<&Variation> {
+        let screen = screen_ratio(platform);
+        let distance = |v: &Variation| Some((v.ratio()? / screen).ln().abs());
+        self.variations
+            .iter()
+            .filter(|v| !v.url.trim().is_empty())
+            .filter_map(|v| Some((v, distance(v)?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(v, _)| v)
+    }
+
     /// The video that `platform` plays. Only an item with a `video` is a live wallpaper.
     pub fn video_for_platform(&self, platform: &str) -> Option<&str> {
+        if self.video_source().is_some()
+            && let Some(video) = self.shape_for(platform).and_then(|v| filled(&v.video))
+        {
+            return Some(video);
+        }
+        self.basic_video(platform)
+    }
+
+    /// The same from the fields that every version of the app knows.
+    pub fn basic_video(&self, platform: &str) -> Option<&str> {
         let video = self.video_source()?;
-        if matches!(platform, "android" | "ios") {
+        if is_phone(platform) {
             return Some(self.portrait_video_source().unwrap_or(video));
         }
         Some(video)
@@ -62,11 +165,17 @@ impl WallpaperItem {
 }
 
 impl WallpaperItem {
-    /// Picks the best image URL for the given OS platform (`android`/`ios` → portrait,
-    /// desktop → landscape), falling back to `self.url`.
+    /// The image for the screen of a `platform` device.
     pub fn resolve_url_for_platform(&self, platform: &str) -> &str {
+        self.shape_for(platform)
+            .map_or_else(|| self.basic_url(platform), |v| v.url.as_str())
+    }
+
+    /// The same from the fields that every version of the app knows: portrait on phones,
+    /// landscape on desktops, else `url`.
+    pub fn basic_url(&self, platform: &str) -> &str {
         if let Some(variants) = &self.variants {
-            let preferred = if matches!(platform, "android" | "ios") {
+            let preferred = if is_phone(platform) {
                 variants.portrait.as_deref()
             } else {
                 variants.landscape.as_deref()
@@ -165,7 +274,9 @@ pub struct AppSettings {
 }
 
 fn default_registry_urls() -> Vec<String> {
-    vec!["/store/curated.json".to_string()]
+    crate::collections::DEFAULT_REGISTRY_URLS
+        .map(String::from)
+        .to_vec()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -240,4 +351,41 @@ pub fn current_platform() -> &'static str {
 
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_kind_of_device_takes_the_shape_closest_to_its_screen() {
+        let other = if current_platform() == "windows" {
+            "linux"
+        } else {
+            "windows"
+        };
+        let item: WallpaperItem = serde_json::from_value(serde_json::json!({
+            "id": "a", "title": "A", "url": "old", "video": "old.mp4",
+            "variations": [
+                { "motion": "live", "style": "real", "aspect": "21:9", "width": 2520, "height": 1080, "url": "u", "video": "u.mp4" },
+                { "motion": "live", "style": "real", "aspect": "16:9", "url": "w", "video": "w.mp4" },
+                { "motion": "live", "style": "real", "aspect": "9:20", "width": 1080, "height": 2400, "url": "t", "video": "t.mp4" },
+                { "motion": "live", "style": "real", "aspect": "?", "url": "bad", "video": "bad.mp4" }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(item.resolve_url_for_platform(other), "w");
+        assert_eq!(item.video_for_platform(other), Some("w.mp4"));
+        assert_eq!(item.resolve_url_for_platform("ios"), "t");
+        assert_eq!(item.video_for_platform("ios"), Some("t.mp4"));
+        assert_eq!(item.basic_url("ios"), "old");
+
+        // Without versions the older fields count.
+        let old = WallpaperItem {
+            variations: Vec::new(),
+            ..item
+        };
+        assert_eq!(old.resolve_url_for_platform("ios"), "old");
+        assert_eq!(old.video_for_platform("ios"), Some("old.mp4"));
+    }
 }

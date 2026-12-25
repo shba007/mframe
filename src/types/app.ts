@@ -5,6 +5,32 @@ export interface WallpaperVariants {
   portrait?: string | null
 }
 
+export type Motion = 'live' | 'static'
+
+/** One version of a wallpaper. */
+export interface Variation {
+  motion: Motion
+  /** `real`, `pixel`, or any other style. */
+  style: string
+  /** The standard shape it counts as, such as `16:9`. `width` and `height` are exact. */
+  aspect: string
+  width: number
+  height: number
+  /** The still, or the poster of a live one. */
+  url: string
+  video?: string | null
+  /** How it was made: `original`, `outpaint`, `trim`, `pixel`, `poster`, ... */
+  origin?: string | null
+}
+
+/** What the user, or an item, asks for. What is missing follows the usual order. */
+export interface VariationChoice {
+  motion?: Motion | null
+  style?: string | null
+  /** Empty follows the screen. */
+  aspect?: string | null
+}
+
 export interface WallpaperItem {
   id: string
   title: string
@@ -22,6 +48,9 @@ export interface WallpaperItem {
   video?: string | null
   /** The same loop composed for a phone's screen. Phones play `video` without it. */
   portraitVideo?: string | null
+  /** Second registry format. The fields above then only serve older versions of the app. */
+  variations?: Variation[]
+  default?: VariationChoice | null
 }
 
 export interface WallpaperRegistry {

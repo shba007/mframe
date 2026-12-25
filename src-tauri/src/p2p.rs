@@ -23,12 +23,10 @@ use crate::models::{
     current_platform, now_ms,
 };
 use crate::peer_files::PeerFiles;
-use crate::{peer_files, wallpaper};
+use crate::{collections, peer_files, wallpaper};
 
 pub const DEFAULT_PORT: u16 = 47831;
 pub const SERVICE_TYPE: &str = "_mframe._tcp.local.";
-pub const DEFAULT_REGISTRY_URL: &str = "/store/curated.json";
-pub const LIVE_REGISTRY_URL: &str = "/store/live.json";
 
 /// How often paired devices compare notes, so one that was offline catches up.
 const RECONCILE_EVERY: Duration = Duration::from_secs(120);
@@ -213,12 +211,7 @@ pub fn load_persisted(state_file: &PathBuf) -> PersistedState {
     if let Ok(raw) = std::fs::read_to_string(state_file)
         && let Ok(mut parsed) = serde_json::from_str::<PersistedState>(&raw)
     {
-        // Migrate legacy /registries/ paths to /store/.
-        for url in &mut parsed.settings.registry_urls {
-            if let Some(rest) = url.strip_prefix("/registries/") {
-                *url = format!("/store/{rest}");
-            }
-        }
+        parsed.settings.registry_urls = collections::migrate(&parsed.settings.registry_urls);
         return parsed;
     }
 
@@ -226,10 +219,9 @@ pub fn load_persisted(state_file: &PathBuf) -> PersistedState {
         settings: AppSettings {
             device_id: uuid::Uuid::new_v4().to_string(),
             device_name: default_device_name(),
-            registry_urls: vec![
-                DEFAULT_REGISTRY_URL.to_string(),
-                LIVE_REGISTRY_URL.to_string(),
-            ],
+            registry_urls: collections::DEFAULT_REGISTRY_URLS
+                .map(String::from)
+                .to_vec(),
             auto_apply: true,
             default_remote_target: "both".to_string(),
         },
@@ -556,10 +548,9 @@ impl AppRuntime {
     ) {
         let adopted = {
             let _one_at_a_time = self.peer_fetch_lock.lock().await;
-            let slot = peer_files::image_slot(&state.item, current_platform());
             // Without an apply to follow, progress would never reach 100%.
             let progress = self.app_handle.as_ref().filter(|_| auto_apply);
-            let download = self.files.get(&state, slot, 0, progress);
+            let download = self.files.get_image(&state, progress);
             peer_files::fetch_then_adopt(&self.inner, &state, download).await
         };
         let path = match adopted {
@@ -752,11 +743,8 @@ impl AppRuntime {
             .item
             .video_for_platform(current_platform())
             .ok_or_else(|| "This wallpaper has no video.".to_string())?;
-        if let Some(slot) = peer_files::marker_slot(source) {
-            return self
-                .files
-                .get(state, slot, 0, self.app_handle.as_ref())
-                .await;
+        if peer_files::is_peer_marker(source) {
+            return self.files.get_video(state, self.app_handle.as_ref()).await;
         }
         live::prepare(
             &self.http_client,

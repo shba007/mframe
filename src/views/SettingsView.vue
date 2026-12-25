@@ -12,7 +12,7 @@ const notify = useAppNotification()
 const { currentVersion, isChecking, isDownloading, checkForUpdate } = useAppUpdater()
 
 const deviceName = ref('')
-const registryUrls = ref<string[]>(['/store/curated.json'])
+const registryUrls = ref<string[]>([])
 const newRegistryUrl = ref('')
 const autoApply = ref(true)
 const defaultRemoteTarget = ref('both')
@@ -314,7 +314,7 @@ async function handleReloadRegistries() {
             <input
               v-model="newRegistryUrl"
               type="text"
-              placeholder="/store/celebs.json, C:\wallpapers\reg.json, or https://..."
+              placeholder="/store/people.json, C:\wallpapers\reg.json, or https://..."
               class="w-full rounded-[8px] border border-border-subtle bg-surface px-3 py-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
               @keyup.enter="addRegistryUrl"
             />
@@ -328,7 +328,7 @@ async function handleReloadRegistries() {
           </div>
 
           <p class="text-[11px] text-text-muted">
-            Supports bundled paths (<code>/store/celebs.json</code>), remote HTTP(S) URLs, and local
+            Supports bundled paths (<code>/store/people.json</code>), remote HTTP(S) URLs, and local
             JSON file paths (<code>C:\...\registry.json</code>,
             <code>/storage/.../registry.json</code>, or <code>file://</code>).
           </p>

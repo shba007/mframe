@@ -1,11 +1,11 @@
 import { ref, computed } from 'vue'
+import { useLocalStorage } from '@vueuse/core'
 import { defineStore } from 'pinia'
-import type { AppSnapshot, RegistryStatus, WallpaperItem } from '@/types/app'
+import type { AppSnapshot, RegistryStatus, VariationChoice, WallpaperItem } from '@/types/app'
 import * as native from '@/services/native'
 import type { Size } from '@/utils/aspectRatio'
+import { forDevices } from '@/utils/variations'
 import { useAppNotification } from '@/composables/useAppNotification'
-
-export const DEFAULT_REGISTRY_URL = '/store/curated.json'
 
 export const useWallpaperStore = defineStore('wallpaper', () => {
   const notifications = useAppNotification()
@@ -25,7 +25,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     return p === 'windows' || p === 'macos' || p === 'linux'
   })
   const registryUrls = computed(
-    () => snapshot.value?.settings.registryUrls ?? [DEFAULT_REGISTRY_URL],
+    () => snapshot.value?.settings.registryUrls ?? native.DEFAULT_REGISTRY_URLS,
   )
   const pairedCount = computed(() => snapshot.value?.peers.filter((p) => p.paired).length ?? 0)
   const onlineCount = computed(() => snapshot.value?.peers.filter((p) => p.online).length ?? 0)
@@ -55,6 +55,13 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     const known = imageSizes.value[src]
     if (known?.width === width && known.height === height) return
     imageSizes.value = { ...imageSizes.value, [src]: { width, height } }
+  }
+
+  // The version the user chose for a wallpaper. Without one the best version is used.
+  const choices = useLocalStorage<Record<string, VariationChoice>>('mframe-variations', {})
+  const choiceOf = (id: string): VariationChoice => choices.value[id] ?? {}
+  function choose(id: string, choice: VariationChoice) {
+    choices.value = { ...choices.value, [id]: choice }
   }
 
   let listenersReady = false
@@ -148,6 +155,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
       })
     }
 
+    await native.reportScreen(window.screen.width, window.screen.height).catch(() => {})
     snapshot.value = await native.getAppSnapshot()
     if (snapshot.value?.activeWallpaper) {
       notifications.markSyncSeen(snapshot.value.activeWallpaper.timestamp)
@@ -155,8 +163,9 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     await loadRegistries()
   }
 
-  async function applyItem(item: WallpaperItem, target: string, syncToPeers: boolean) {
+  async function applyItem(picked: WallpaperItem, target: string, syncToPeers: boolean) {
     applying.value = true
+    const item = forDevices(picked, choiceOf(picked.id))
     try {
       const message = await native.applyWallpaper(item, target, syncToPeers)
       snapshot.value = await native.getAppSnapshot()
@@ -299,6 +308,9 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     filteredItems,
     imageSizes,
     rememberImageSize,
+    choices,
+    choiceOf,
+    choose,
     findById,
     loadRegistries,
     init,

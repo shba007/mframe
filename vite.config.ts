@@ -155,6 +155,10 @@ export default defineConfig({
       ignored: ['**/src-tauri/**'],
     },
   },
+  test: {
+    // Backups in there can hold copies of tests.
+    exclude: ['**/node_modules/**', 'store/**'],
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

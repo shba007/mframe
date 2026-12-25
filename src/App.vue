@@ -8,11 +8,13 @@ import { useWallpaperStore } from '@/stores/wallpaper'
 import { initDarkMode } from '@/composables/useDarkMode'
 import { useAppNotification } from '@/composables/useAppNotification'
 import { useAppUpdater } from '@/composables/useAppUpdater'
-import { resolveItemImageSrc } from '@/services/native'
+import { resolveImageSrc } from '@/services/native'
+import { pick, useScreenRatio } from '@/utils/variations'
 
 const route = useRoute()
 const router = useRouter()
 const store = useWallpaperStore()
+const screenRatio = useScreenRatio()
 const notify = useAppNotification()
 const updater = useAppUpdater({ checkOnStartup: true })
 const { copy, isSupported: clipboardSupported } = useClipboard({ legacy: true })
@@ -202,8 +204,8 @@ function formatPin(pin: string) {
         @click="openSyncedWallpaper"
       >
         <img
-          v-if="resolveItemImageSrc(notify.syncToast.value.item, store.isDesktop)"
-          :src="resolveItemImageSrc(notify.syncToast.value.item, store.isDesktop)"
+          v-if="resolveImageSrc(pick(notify.syncToast.value.item, screenRatio).url)"
+          :src="resolveImageSrc(pick(notify.syncToast.value.item, screenRatio).url)"
           :alt="notify.syncToast.value.item.title"
           class="h-8 w-8 shrink-0 rounded-full border border-white/15 object-cover"
         />

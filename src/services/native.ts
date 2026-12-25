@@ -2,11 +2,11 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { defu } from 'defu'
 import { ofetch } from 'ofetch'
+import { normalizeRegistry } from '@/utils/variations'
 import type {
   ActiveWallpaperState,
   AppSnapshot,
   WallpaperItem,
-  WallpaperOrientation,
   WallpaperProgress,
   WallpaperRegistry,
 } from '@/types/app'
@@ -15,6 +15,11 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
 
+/** The bundled collections. `collections.rs` has the same list. */
+export const DEFAULT_REGISTRY_URLS = ['nature', 'places', 'abstract', 'people'].map(
+  (name) => `/store/${name}.json`,
+)
+
 const BROWSER_SETTINGS_KEY = 'mframe-browser-settings'
 
 function loadBrowserSnapshot(): AppSnapshot {
@@ -22,7 +27,7 @@ function loadBrowserSnapshot(): AppSnapshot {
     settings: {
       deviceId: 'browser-preview-device',
       deviceName: 'Browser Preview',
-      registryUrls: ['/store/curated.json'],
+      registryUrls: [...DEFAULT_REGISTRY_URLS],
       autoApply: true,
       defaultRemoteTarget: 'both',
     },
@@ -111,41 +116,9 @@ export function resolveImageSrc(url: string): string {
   return convertFileSrc(trimmed)
 }
 
-export function hasDualVariants(item: WallpaperItem): boolean {
-  return Boolean(item.variants?.landscape?.trim() && item.variants?.portrait?.trim())
-}
-
-/** A live wallpaper has a loop to play; every other one is a static picture. */
-export function isLiveItem(item: WallpaperItem): boolean {
-  return Boolean(item.video?.trim())
-}
-
-export function inferOrientation(item: WallpaperItem): WallpaperOrientation {
-  if (hasDualVariants(item)) return 'universal'
-  if (item.orientation) return item.orientation
-  const dims = item.dimensions ?? ''
-  const match = dims.match(/(\d+)\s*[×x]\s*(\d+)/)
-  if (match) {
-    const w = Number(match[1])
-    const h = Number(match[2])
-    if (w > 0 && h > 0) {
-      const ratio = w / h
-      if (ratio >= 1.15) return 'landscape'
-      if (ratio <= 0.85) return 'portrait'
-      return 'universal'
-    }
-  }
-  return 'universal'
-}
-
-export function resolveVariantUrl(item: WallpaperItem, isDesktop: boolean): string {
-  const preferred = isDesktop ? item.variants?.landscape : item.variants?.portrait
-  const cleaned = preferred?.trim()
-  return cleaned && cleaned.length > 0 ? cleaned : item.url
-}
-
-export function resolveItemImageSrc(item: WallpaperItem, isDesktop: boolean): string {
-  return resolveImageSrc(resolveVariantUrl(item, isDesktop))
+/** Tells the native side the screen's shape, so it takes the version made for it. */
+export async function reportScreen(width: number, height: number): Promise<void> {
+  if (isTauriRuntime() && width && height) await invoke('set_screen', { width, height })
 }
 
 export async function getStartup(): Promise<boolean> {
@@ -158,7 +131,7 @@ export async function setStartup(enabled: boolean): Promise<void> {
 }
 
 export async function fetchRegistry(url: string): Promise<WallpaperRegistry> {
-  const trimmed = stripQuotes(url) || '/store/curated.json'
+  const trimmed = stripQuotes(url)
   if (trimmed.startsWith('/store/') || !isTauriRuntime()) {
     const data = await ofetch<unknown>(trimmed)
     if (
@@ -169,9 +142,9 @@ export async function fetchRegistry(url: string): Promise<WallpaperRegistry> {
     ) {
       throw new Error(`Registry "${trimmed}" not found or missing valid "items" array.`)
     }
-    return data as WallpaperRegistry
+    return normalizeRegistry(data as WallpaperRegistry)
   }
-  return invoke<WallpaperRegistry>('fetch_registry', { url: trimmed })
+  return normalizeRegistry(await invoke<WallpaperRegistry>('fetch_registry', { url: trimmed }))
 }
 
 export async function applyWallpaper(

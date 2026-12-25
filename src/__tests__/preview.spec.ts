@@ -4,12 +4,15 @@ import { nextTick } from 'vue'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import PreviewView from '@/views/PreviewView.vue'
+import SlideshowOverlay from '@/components/SlideshowOverlay.vue'
+import * as native from '@/services/native'
 import { useWallpaperStore } from '@/stores/wallpaper'
 import type { AppSnapshot } from '@/types/app'
 
 async function resize(width: number, height: number) {
   window.innerWidth = width
   window.innerHeight = height
+  Object.defineProperty(window, 'screen', { value: { width, height }, configurable: true })
   window.dispatchEvent(new Event('resize'))
   await nextTick()
 }
@@ -63,7 +66,7 @@ describe('preview of a dual wallpaper', () => {
     wrapper.unmount()
   })
 
-  it('plays the video whole over a wide still and cropped over a portrait one', async () => {
+  it('plays the video whole and offers the other versions', async () => {
     const pinia = createPinia()
     const router = createRouter({
       history: createMemoryHistory(),
@@ -85,7 +88,10 @@ describe('preview of a dual wallpaper', () => {
     await resize(1600, 900)
     const wrapper = mount(PreviewView, {
       props: { id: 'moving' },
-      global: { plugins: [pinia, router], stubs: { teleport: true, transition: true } },
+      global: {
+        plugins: [pinia, router],
+        stubs: { teleport: true, transition: true, SlideshowOverlay: true },
+      },
     })
 
     expect(wrapper.find('video').attributes('src')).toBe('/store/loop.mp4')
@@ -93,9 +99,39 @@ describe('preview of a dual wallpaper', () => {
     expect(wrapper.find('[data-testid="motion-badge"]').text()).toBe('Live')
     await resize(400, 900)
     expect(wrapper.find('video').classes()).toContain('object-contain')
+    // The slideshow takes over where the preview is, and hands the moment back.
+    const preview = wrapper.get('video').element
+    const pause = vi.spyOn(preview, 'pause').mockReturnValue(undefined)
+    const play = vi.spyOn(preview, 'play').mockResolvedValue(undefined)
+    preview.currentTime = 4
+    await wrapper.get('button[aria-label="Start slideshow"]').trigger('click')
+    expect(pause).toHaveBeenCalled()
+    const show = wrapper.getComponent(SlideshowOverlay)
+    expect(show.props('startTime')).toBe(4)
+    show.vm.$emit('close', 'moving', 6)
+    await nextTick()
+    expect(preview.currentTime).toBe(6)
+    expect(play).toHaveBeenCalled()
+
+    // Never cropped: a tall screen without a tall video shows the wide one whole.
     store.items = [{ ...store.items[0]!, variants: { portrait: '/store/tall.jpg' } }]
     await resize(401, 900)
-    expect(wrapper.find('video').classes()).toContain('object-cover')
+    expect(wrapper.find('video').classes()).toContain('object-contain')
+
+    // Choosing the still shows it, is remembered, and is what gets applied.
+    await wrapper.get('button[aria-label="Show details"]').trigger('click')
+    const chip = (name: string) => wrapper.findAll('aside button').find((b) => b.text() === name)!
+    await chip('Static').trigger('click')
+    expect(wrapper.find('video').exists()).toBe(false)
+    expect(wrapper.get('img[alt="Moving"]').attributes('src')).toBe('/store/tall.jpg')
+    expect(store.choiceOf('moving').motion).toBe('static')
+    const apply = vi.spyOn(native, 'applyWallpaper')
+    await store.applyItem(store.items[0]!, 'all', false)
+    expect(apply.mock.calls[0]![0]).toMatchObject({
+      video: null,
+      variants: { portrait: '/store/tall.jpg' },
+    })
+    await chip('Live').trigger('click')
 
     store.items = [{ ...store.items[0]!, portraitVideo: '/store/tall.mp4' }]
     await nextTick()

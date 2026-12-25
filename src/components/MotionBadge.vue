@@ -1,6 +1,11 @@
 <script setup lang="ts">
-/** Says whether a wallpaper moves. Quiet on purpose: still ones are the fainter of the two. */
-defineProps<{ live: boolean }>()
+import { styleLabel } from '@/utils/variations'
+
+/**
+ * Says whether a wallpaper moves, its style unless it is a real picture, and how many more
+ * versions there are. Quiet on purpose: still ones are the fainter of the two.
+ */
+defineProps<{ live: boolean; styleId?: string; more?: number }>()
 </script>
 
 <template>
@@ -12,5 +17,9 @@ defineProps<{ live: boolean }>()
   >
     <span v-if="live" aria-hidden="true" class="h-1.5 w-1.5 rounded-full bg-accent" />
     {{ live ? 'Live' : 'Static' }}
+    <template v-if="styleId && styleId !== 'real'"> · {{ styleLabel(styleId) }}</template>
+    <span v-if="more" class="tabular-nums opacity-70" :title="`${more} more versions`">
+      +{{ more }}
+    </span>
   </span>
 </template>

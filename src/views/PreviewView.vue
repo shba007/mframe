@@ -1,21 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { useClipboard, useEventListener, useSwipe, useWindowSize } from '@vueuse/core'
+import { useClipboard, useEventListener, useSwipe } from '@vueuse/core'
 import { useWallpaperStore } from '@/stores/wallpaper'
 import { useAppNotification } from '@/composables/useAppNotification'
 import SlideshowOverlay from '@/components/SlideshowOverlay.vue'
 import MotionBadge from '@/components/MotionBadge.vue'
+import VariationPicker from '@/components/VariationPicker.vue'
 import { extractPaletteFromImage } from '@/utils/extractPalette'
-import { formatAspectRatio, parseDimensions } from '@/utils/aspectRatio'
-import {
-  hasDualVariants,
-  isLiveItem,
-  isLocalFilePath,
-  resolveImageSrc,
-  resolveItemImageSrc,
-  resolveVariantUrl,
-} from '@/services/native'
+import { formatAspectRatio, variationSize } from '@/utils/aspectRatio'
+import { TALL, WIDE, pick, useScreenRatio, variationsOf } from '@/utils/variations'
+import { isLocalFilePath, resolveImageSrc } from '@/services/native'
+import type { VariationChoice } from '@/types/app'
 
 const props = defineProps<{
   id: string
@@ -36,33 +32,35 @@ const stageRef = ref<HTMLElement | null>(null)
 
 const item = computed(() => store.findById(props.id))
 
-// The preview shows the variant made for the window's shape. If that file cannot load,
-// it falls back to the one this platform applies.
-const { width: windowWidth, height: windowHeight } = useWindowSize()
-const wideWindow = computed(() => windowWidth.value >= windowHeight.value)
-const usePlatformVariant = ref(false)
-const shownWide = computed(() => (usePlatformVariant.value ? store.isDesktop : wideWindow.value))
-const imageSrc = computed(() =>
-  item.value ? resolveItemImageSrc(item.value, shownWide.value) : '',
-)
-
-// The item's video plays over its still. Over a portrait still that is the portrait video, or
-// else the wide one, cropped like on a phone's screen.
-const videoFailed = ref(false)
-const portraitVideo = computed(() => (shownWide.value ? '' : item.value?.portraitVideo?.trim()))
-const videoSrc = computed(() => {
-  const video = item.value?.video && (portraitVideo.value || item.value.video)
-  if (!video || videoFailed.value) return ''
-  return resolveImageSrc(video)
+// The preview shows what this screen would get: the chosen version, or the best one there is.
+// If that file cannot load, it falls back to the one for this kind of device.
+const screenRatio = useScreenRatio()
+const useFallback = ref(false)
+const choice = computed<VariationChoice>({
+  get: () => store.choiceOf(props.id),
+  set: (value) => store.choose(props.id, value),
 })
-const videoFills = computed(
-  () => !shownWide.value && !portraitVideo.value && Boolean(item.value?.variants?.portrait?.trim()),
+const best = computed(() =>
+  item.value ? pick(item.value, screenRatio.value, choice.value) : undefined,
 )
+const fallback = computed(() =>
+  item.value ? pick(item.value, store.isDesktop ? WIDE : TALL) : undefined,
+)
+const shown = computed(() => (useFallback.value ? fallback.value : best.value))
+const imageSrc = computed(() => (shown.value ? resolveImageSrc(shown.value.url) : ''))
 
-watch(wideWindow, () => {
-  usePlatformVariant.value = false
+const videoFailed = ref(false)
+const videoSrc = computed(() =>
+  shown.value?.video && !videoFailed.value ? resolveImageSrc(shown.value.video) : '',
+)
+const shownKey = computed(() => `${videoSrc.value}|${imageSrc.value}`)
+
+watch(best, (now, before) => {
+  if (now?.url === before?.url && now?.video === before?.video) return
+  useFallback.value = false
   imageFailed.value = false
   videoFailed.value = false
+  extractedPalette.value = []
 })
 
 watch(
@@ -71,7 +69,7 @@ watch(
     extractedPalette.value = []
     imageFailed.value = false
     useCors.value = true
-    usePlatformVariant.value = false
+    useFallback.value = false
     videoFailed.value = false
   },
 )
@@ -124,9 +122,38 @@ useEventListener(
   { capture: true },
 )
 
-function closeSlideshow(lastId: string) {
+// The slideshow goes on from where the preview's video is, and hands it back the same way.
+const slideshowTime = ref(0)
+let resumeAt = 0
+
+function shownVideo() {
+  return stageRef.value?.querySelector<HTMLVideoElement>(`video[data-id="${CSS.escape(props.id)}"]`)
+}
+
+function openSlideshow() {
+  const playing = shownVideo()
+  slideshowTime.value = playing?.currentTime ?? 0
+  playing?.pause()
+  slideshowOpen.value = true
+}
+
+function closeSlideshow(lastId: string, time = 0) {
   slideshowOpen.value = false
+  const playing = lastId === props.id ? shownVideo() : null
+  if (playing) {
+    playing.currentTime = time
+    void playing.play()?.catch(() => {})
+    return
+  }
+  resumeAt = time
   openItem(lastId)
+}
+
+function onVideoReady(event: Event) {
+  const element = event.target as HTMLVideoElement
+  if (element.dataset.id !== props.id) return
+  if (resumeAt) element.currentTime = resumeAt
+  resumeAt = 0
 }
 
 const activeProgress = computed(() => {
@@ -153,22 +180,27 @@ const displayPalette = computed<string[]>(() => {
 const displayTags = computed<string[]>(() => {
   const fromRegistry = item.value?.tags ?? []
   if (fromRegistry.length > 0) return fromRegistry
-  return item.value ? [item.value.category, item.value.resolution] : []
+  return item.value ? [item.value.category] : []
 })
 
 const aspectRatio = computed(() =>
-  formatAspectRatio(store.imageSizes[imageSrc.value] ?? parseDimensions(item.value?.dimensions)),
+  shown.value
+    ? formatAspectRatio(variationSize(shown.value, store.imageSizes[imageSrc.value]))
+    : '—',
 )
+
+const resolution = computed(() => {
+  const { width, height } = { ...shown.value, ...store.imageSizes[imageSrc.value] }
+  return width && height ? `${width}×${height}` : item.value?.resolution
+})
 
 const isActive = computed(() =>
   Boolean(item.value && store.activeWallpaper?.item.id === item.value.id),
 )
 
-const isLocalItem = computed(() =>
-  Boolean(item.value && isLocalFilePath(resolveVariantUrl(item.value, store.isDesktop))),
-)
+const isLocalItem = computed(() => Boolean(item.value && isLocalFilePath(best.value?.url ?? '')))
 
-const isDual = computed(() => Boolean(item.value && hasDualVariants(item.value)))
+const hasChoice = computed(() => Boolean(item.value && variationsOf(item.value).length > 1))
 
 const defaultApplyTarget = computed(() => {
   const configured = store.snapshot?.settings.defaultRemoteTarget
@@ -188,8 +220,8 @@ function onImageError(event: Event) {
     useCors.value = false
     return
   }
-  if (item.value && imageSrc.value !== resolveItemImageSrc(item.value, store.isDesktop)) {
-    usePlatformVariant.value = true
+  if (!useFallback.value && fallback.value && fallback.value.url !== shown.value?.url) {
+    useFallback.value = true
     useCors.value = true
     return
   }
@@ -248,7 +280,7 @@ const roundButton =
         <Transition name="crossfade">
           <div
             v-if="!imageFailed"
-            :key="`${item.id}-${shownWide}-${useCors ? 'cors' : 'plain'}`"
+            :key="`${item.id}-${shownKey}-${useCors ? 'cors' : 'plain'}`"
             class="absolute inset-0"
           >
             <img
@@ -271,13 +303,14 @@ const roundButton =
             />
             <video
               v-if="videoSrc"
+              :data-id="item.id"
               :src="videoSrc"
               autoplay
               muted
               loop
               playsinline
-              class="absolute inset-0 h-full w-full"
-              :class="videoFills ? 'object-cover' : 'object-contain'"
+              class="absolute inset-0 h-full w-full object-contain"
+              @loadedmetadata="onVideoReady"
               @error="videoFailed = true"
             />
           </div>
@@ -328,13 +361,11 @@ const roundButton =
         </button>
 
         <div class="flex items-center gap-1.5">
-          <MotionBadge :live="isLiveItem(item)" class="self-stretch" />
-          <span
-            v-if="isDual"
-            class="rounded-full bg-black/55 px-2.5 py-1 font-display text-[10px] font-semibold uppercase tracking-[0.08em] text-white"
-          >
-            Dual · {{ shownWide ? 'Landscape' : 'Portrait' }}
-          </span>
+          <MotionBadge
+            :live="shown?.motion === 'live'"
+            :style-id="shown?.style"
+            class="self-stretch"
+          />
           <span
             v-if="isActive"
             class="rounded-full bg-accent px-2.5 py-1 font-display text-[10px] font-semibold uppercase tracking-[0.08em] text-white"
@@ -415,7 +446,7 @@ const roundButton =
             aria-label="Start slideshow"
             title="Slideshow"
             :class="roundButton"
-            @click="slideshowOpen = true"
+            @click="openSlideshow"
           >
             <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
               <path
@@ -519,13 +550,15 @@ const roundButton =
           <div class="grid grid-cols-2 gap-3 border-t border-border-subtle px-5 py-4">
             <div>
               <p class="mf-label">Resolution</p>
-              <p class="mf-value mt-1.5 text-xl font-semibold uppercase">{{ item.resolution }}</p>
+              <p class="mf-value mt-1.5 text-xl font-semibold">{{ resolution }}</p>
             </div>
             <div>
               <p class="mf-label">Aspect ratio</p>
               <p class="mf-value mt-1.5 text-xl font-semibold">{{ aspectRatio }}</p>
             </div>
           </div>
+
+          <VariationPicker v-if="hasChoice" v-model="choice" :item="item" :ratio="screenRatio" />
 
           <div class="border-t border-border-subtle px-5 py-4">
             <p class="mf-label">Palette · Click to copy</p>
@@ -614,6 +647,8 @@ const roundButton =
         v-if="slideshowOpen"
         :items="sequence"
         :start-id="item.id"
+        :choices="store.choices"
+        :start-time="slideshowTime"
         @close="closeSlideshow"
       />
     </template>

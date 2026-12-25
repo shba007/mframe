@@ -25,7 +25,9 @@ use tauri::AppHandle;
 use tokio::sync::{Mutex, RwLock};
 use tokio_util::io::ReaderStream;
 
-use crate::models::{ActiveWallpaperState, PairedPeerRecord, WallpaperItem, now_ms};
+use crate::models::{
+    ActiveWallpaperState, PairedPeerRecord, WallpaperItem, current_platform, now_ms,
+};
 use crate::p2p::{RuntimeInner, clamp_remote_timestamp, format_peer_url, is_paired_token};
 use crate::{live, wallpaper};
 
@@ -39,16 +41,24 @@ pub enum Slot {
     Portrait,
     Video,
     PortraitVideo,
+    /// The picture and the video of one of the item's variations.
+    Shape(usize),
+    ShapeVideo(usize),
 }
 
+/// More shapes than this are not a wallpaper.
+const MAX_SHAPES: usize = 32;
+
 impl Slot {
-    fn name(self) -> &'static str {
+    fn name(self) -> String {
         match self {
-            Slot::Default => "default",
-            Slot::Landscape => "landscape",
-            Slot::Portrait => "portrait",
-            Slot::Video => "video",
-            Slot::PortraitVideo => "portrait-video",
+            Slot::Default => "default".to_string(),
+            Slot::Landscape => "landscape".to_string(),
+            Slot::Portrait => "portrait".to_string(),
+            Slot::Video => "video".to_string(),
+            Slot::PortraitVideo => "portrait-video".to_string(),
+            Slot::Shape(n) => format!("shape-{n}"),
+            Slot::ShapeVideo(n) => format!("shape-video-{n}"),
         }
     }
 
@@ -59,7 +69,14 @@ impl Slot {
             "portrait" => Some(Slot::Portrait),
             "video" => Some(Slot::Video),
             "portrait-video" => Some(Slot::PortraitVideo),
-            _ => None,
+            _ => {
+                let number = |raw: &str| raw.parse().ok().filter(|n| *n < MAX_SHAPES);
+                let rest = raw.strip_prefix("shape-")?;
+                match rest.strip_prefix("video-") {
+                    Some(n) => number(n).map(Slot::ShapeVideo),
+                    None => number(rest).map(Slot::Shape),
+                }
+            }
         }
     }
 
@@ -70,14 +87,28 @@ impl Slot {
             Slot::Portrait => item.variants.as_ref()?.portrait.as_deref(),
             Slot::Video => item.video_source(),
             Slot::PortraitVideo => item.portrait_video_source(),
+            Slot::Shape(n) => Some(item.variations.get(n)?.url.as_str()),
+            Slot::ShapeVideo(n) => item.variations.get(n)?.video.as_deref(),
         }
     }
 
     fn is_video(self) -> bool {
-        matches!(self, Slot::Video | Slot::PortraitVideo)
+        matches!(
+            self,
+            Slot::Video | Slot::PortraitVideo | Slot::ShapeVideo(_)
+        )
+    }
+
+    /// Every slot of `item`.
+    fn all(item: &WallpaperItem) -> impl Iterator<Item = Slot> {
+        let shapes = 0..item.variations.len();
+        SLOTS
+            .into_iter()
+            .chain(shapes.flat_map(|n| [Slot::Shape(n), Slot::ShapeVideo(n)]))
     }
 }
 
+/// The slots that every version of the app knows. They hold the best wide and tall version.
 const SLOTS: [Slot; 5] = [
     Slot::Default,
     Slot::Landscape,
@@ -95,7 +126,7 @@ fn parse_marker(raw: &str) -> Option<(i64, Slot)> {
 }
 
 /// The slot a marker stands for, or `None` when `url` is not a marker.
-pub fn marker_slot(url: &str) -> Option<Slot> {
+fn marker_slot(url: &str) -> Option<Slot> {
     parse_marker(url).map(|(_, slot)| slot)
 }
 
@@ -144,6 +175,23 @@ pub fn for_peers(state: &ActiveWallpaperState) -> ActiveWallpaperState {
     if let Some(url) = &mut wire.item.portrait_video {
         hide(url, Slot::PortraitVideo);
     }
+    // A shape whose file one of the fields above has too is sent as that one.
+    let item = &state.item;
+    for (n, shape) in wire.item.variations.iter_mut().enumerate() {
+        for own in [Slot::Shape(n), Slot::ShapeVideo(n)] {
+            let Some(file) = own.of(item) else { continue };
+            let mut known = SLOTS.into_iter().filter(|s| s.is_video() == own.is_video());
+            let slot = known.find(|s| s.of(item) == Some(file)).unwrap_or(own);
+            let url = if own.is_video() {
+                shape.video.as_mut()
+            } else {
+                Some(&mut shape.url)
+            };
+            if let Some(url) = url {
+                hide(url, slot);
+            }
+        }
+    }
     // The checksum describes the file of the sender's platform, not necessarily ours.
     if replaced {
         wire.item.sha256 = None;
@@ -174,20 +222,33 @@ pub fn should_adopt(inner: &RuntimeInner, state: &ActiveWallpaperState) -> bool 
 /// Validates an item received from a peer. Returns `true` when the image for
 /// `platform` has to be downloaded from that peer.
 pub fn check_incoming(item: &WallpaperItem, platform: &str) -> Result<bool, String> {
-    let has_local_path = SLOTS
-        .into_iter()
+    if item.variations.len() > MAX_SHAPES {
+        return Err("Peer sent too many versions.".to_string());
+    }
+    let has_local_path = Slot::all(item)
         .filter_map(|slot| slot.of(item))
         .any(|url| wallpaper::resolve_local_file_path(url).is_some());
     if has_local_path {
         return Err("Peer sent a local file path.".to_string());
     }
 
-    for slot in SLOTS.into_iter().filter(|slot| slot.is_video()) {
-        if let Some(video) = slot.of(item)
-            && !video.starts_with("/store/")
-            && marker_slot(video) != Some(slot)
+    // A marker stands for its own slot, or in a shape for one that holds the same file.
+    let names_itself = |slot: Slot, value: &str| {
+        marker_slot(value).is_some_and(|named| {
+            named == slot
+                || matches!(slot, Slot::Shape(_) | Slot::ShapeVideo(_))
+                    && named.is_video() == slot.is_video()
+                    && named.of(item) == Some(value)
+        })
+    };
+    for slot in Slot::all(item) {
+        let is_shape = matches!(slot, Slot::Shape(_));
+        if let Some(url) = slot.of(item)
+            && (slot.is_video() || is_shape)
+            && !url.starts_with("/store/")
+            && !names_itself(slot, url)
         {
-            wallpaper::validate_remote_url(video)?;
+            wallpaper::validate_remote_url(url)?;
         }
     }
 
@@ -392,7 +453,58 @@ impl PeerFiles {
         Err(problem)
     }
 
-    /// Downloads every file of `state`, also those this device does not show itself, so the
+    /// The image for this device's screen. When it cannot be had any more, the wide or tall
+    /// one, which other devices keep.
+    pub async fn get_image(
+        &self,
+        state: &ActiveWallpaperState,
+        progress: Option<&AppHandle>,
+    ) -> Result<PathBuf, String> {
+        let platform = current_platform();
+        let item = &state.item;
+        self.get_either(
+            state,
+            item.resolve_url_for_platform(platform),
+            Some(item.basic_url(platform)),
+            Slot::Default,
+            progress,
+        )
+        .await
+    }
+
+    /// The video for this device's screen, by the same rule.
+    pub async fn get_video(
+        &self,
+        state: &ActiveWallpaperState,
+        progress: Option<&AppHandle>,
+    ) -> Result<PathBuf, String> {
+        let platform = current_platform();
+        let item = &state.item;
+        let best = item.video_for_platform(platform).unwrap_or_default();
+        let basic = item.basic_video(platform);
+        self.get_either(state, best, basic, Slot::Video, progress)
+            .await
+    }
+
+    async fn get_either(
+        &self,
+        state: &ActiveWallpaperState,
+        best: &str,
+        basic: Option<&str>,
+        unknown: Slot,
+        progress: Option<&AppHandle>,
+    ) -> Result<PathBuf, String> {
+        let slot = marker_slot(best).unwrap_or(unknown);
+        let result = self.get(state, slot, 0, progress).await;
+        match (&result, basic.and_then(marker_slot)) {
+            (Err(_), Some(other)) if other != slot => {
+                self.get(state, other, 0, progress).await.or(result)
+            }
+            _ => result,
+        }
+    }
+
+    /// Downloads the wide and tall files of `state`, also those this device does not show itself, so the
     /// next device can have them when the first one is gone.
     pub async fn get_all(&self, state: &ActiveWallpaperState) {
         for slot in SLOTS {
@@ -406,12 +518,6 @@ impl PeerFiles {
             }
         }
     }
-}
-
-/// The slot of the image that `platform` shows.
-pub fn image_slot(item: &WallpaperItem, platform: &str) -> Slot {
-    let shown = item.resolve_url_for_platform(platform);
-    parse_marker(shown).map_or(Slot::Default, |(_, slot)| slot)
 }
 
 async fn handle_wallpaper_file(
@@ -475,7 +581,7 @@ mod tests {
     use std::path::Path as FsPath;
 
     use super::*;
-    use crate::models::{AppSettings, PairedPeerRecord, WallpaperVariants};
+    use crate::models::{AppSettings, PairedPeerRecord, Variation, WallpaperVariants};
     use crate::p2p::generate_totp;
 
     const TOKEN: &str = "pairing-token";
@@ -534,6 +640,8 @@ mod tests {
             sha256: Some("abc123".to_string()),
             video: None,
             portrait_video: None,
+            variations: Vec::new(),
+            default_choice: None,
         }
     }
 
@@ -695,6 +803,71 @@ mod tests {
                 .unwrap()
                 .contains("portraitVideo")
         );
+    }
+
+    #[test]
+    fn every_device_can_ask_for_the_shape_of_its_screen() {
+        let shape = |aspect: &str, url: &str, video: &str| Variation {
+            motion: "live".to_string(),
+            style: "pixel".to_string(),
+            aspect: aspect.to_string(),
+            url: url.to_string(),
+            video: Some(video.to_string()),
+            ..Default::default()
+        };
+        let mut local = item(r"C:\w.png", r"C:\w.png", r"C:\t.png");
+        local.video = Some(r"C:\w.mp4".to_string());
+        local.portrait_video = Some(r"C:\t.mp4".to_string());
+        local.variations = vec![
+            shape("4:3", r"C:\s.png", r"C:\s.mp4"),
+            shape("16:9", r"C:\w.png", r"C:\w.mp4"),
+            shape("9:20", r"C:\t.png", r"C:\t.mp4"),
+        ];
+        let sent = state(local);
+        let wire = for_peers(&sent);
+        assert!(!serde_json::to_string(&wire).unwrap().contains("C:"));
+        // Files that the older fields have too are not sent twice.
+        let marker = |slot: &str| format!("mframe-peer:{TS}:{slot}");
+        let names: Vec<_> = wire
+            .item
+            .variations
+            .iter()
+            .map(|v| (v.url.clone(), v.video.clone().unwrap()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (marker("shape-0"), marker("shape-video-0")),
+                (marker("default"), marker("video")),
+                (marker("portrait"), marker("portrait-video")),
+            ]
+        );
+        assert_eq!(check_incoming(&wire.item, "ios"), Ok(true));
+        // Passing it on changes nothing.
+        let again = for_peers(&received(wire.clone(), "phone"));
+        assert_eq!(again.item.variations[0].url, marker("shape-0"));
+        assert_eq!(
+            shared_file(&pc(sent), TOKEN, &TS.to_string(), Slot::ShapeVideo(7)).unwrap_err(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(Slot::parse("shape-video-2"), Some(Slot::ShapeVideo(2)));
+        assert_eq!(Slot::parse("shape-99"), None);
+
+        // Paths, crossed markers and too many shapes are refused.
+        for (url, video) in [
+            (r"C:\secret.png".to_string(), marker("video")),
+            (marker("shape-0"), marker("portrait")),
+            (marker("video"), marker("video")),
+            (marker("shape-0"), "http://127.0.0.1/a.mp4".to_string()),
+        ] {
+            let mut bad = wire.item.clone();
+            bad.variations[0].url = url;
+            bad.variations[0].video = Some(video);
+            assert!(check_incoming(&bad, "ios").is_err(), "{bad:?}");
+        }
+        let mut many = wire.item.clone();
+        many.variations = vec![many.variations[1].clone(); 40];
+        assert!(check_incoming(&many, "ios").is_err());
     }
 
     #[test]

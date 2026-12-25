@@ -1,0 +1,84 @@
+{
+  "version": "2",
+  "id": "places",
+  "name": "Places",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 21V9l8-6 8 6v12z\"/><path d=\"M10 21v-6h4v6\"/></svg>",
+  "updatedAt": "2026-12-24T15:07:29.074Z",
+  "items": [
+    {
+      "id": "crimson-eye-rain",
+      "title": "Crimson Rain Portrait",
+      "author": "Unsplash",
+      "tags": ["Dark", "Atmospheric"],
+      "palette": ["#141013", "#3a1e24", "#6e3236", "#a85652", "#d8c4be"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "2:3",
+          "width": 3840,
+          "height": 5810,
+          "url": "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "amber-vaulted-arches",
+      "title": "Amber Vaulted Arches",
+      "author": "Klara Kulikova",
+      "tags": ["Surreal", "Arches", "Warm"],
+      "palette": ["#332108", "#493113", "#694b29", "#a67d51", "#d2a777"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "2:3",
+          "width": 2560,
+          "height": 3840,
+          "url": "https://images.unsplash.com/photo-1614159869126-0f06a742eecb?auto=format&fit=crop&w=2560&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "pale-sand-stairway",
+      "title": "Pale Sand Stairway",
+      "author": "Alesia Kazantceva",
+      "tags": ["Surreal", "Stairs", "Light"],
+      "palette": ["#68503d", "#a28265", "#c3b2a1", "#d3cfc7", "#e3e2de"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "2:3",
+          "width": 2560,
+          "height": 3840,
+          "url": "https://images.unsplash.com/photo-1601993957728-1e56ab70c5a8?auto=format&fit=crop&w=2560&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "live-rainy-city-glass",
+      "title": "Rainy City Glass",
+      "author": "Mixkit",
+      "source": "https://mixkit.co/free-stock-video/raindrops-on-glass-with-blurred-city-lights-in-the-background-99834/",
+      "license": "Mixkit Stock Video Free License",
+      "licenseUrl": "https://mixkit.co/license/#videoFree",
+      "tags": ["Rain", "Bokeh", "Night"],
+      "variations": [
+        {
+          "motion": "live",
+          "style": "real",
+          "aspect": "16:9",
+          "width": 1920,
+          "height": 1080,
+          "url": "https://assets.mixkit.co/active_storage/video_items/99834/1717026441/99834-video-thumb-720-0.jpg",
+          "video": "https://assets.mixkit.co/active_storage/video_items/99834/1717026441/99834-video-1080.mp4",
+          "origin": "original"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "version": "2",
+  "id": "people",
+  "name": "People",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21a8 8 0 0 1 16 0\"/></svg>",
+  "updatedAt": "2026-12-24T15:07:29.099Z",
+  "items": [
+    {
+      "id": "celeb-studio-portrait-01",
+      "title": "Editorial Studio Portrait I",
+      "author": "Unsplash",
+      "tags": ["Portrait", "Editorial"],
+      "palette": ["#241f1c", "#4d433d", "#8d796e", "#cbb6a6", "#efe6dd"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "3:4",
+          "width": 3840,
+          "height": 4801,
+          "url": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "celeb-studio-portrait-02",
+      "title": "Editorial Studio Portrait II",
+      "author": "Unsplash",
+      "tags": ["Portrait", "Studio"],
+      "palette": ["#161618", "#35353a", "#6e6864", "#b5a69b", "#e3ddd7"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "2:3",
+          "width": 3840,
+          "height": 5760,
+          "url": "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "celeb-runway-glow-03",
+      "title": "Monochrome Runway Look",
+      "author": "Unsplash",
+      "tags": ["Fashion", "Studio"],
+      "palette": ["#1f1c1a", "#52463d", "#8f7d6e", "#c9b8a8", "#f0e8df"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "2:3",
+          "width": 3840,
+          "height": 5760,
+          "url": "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    }
+  ]
+}

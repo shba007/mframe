@@ -1,5 +1,5 @@
-import type { WallpaperItem } from '@/types/app'
-import { hasDualVariants, inferOrientation } from '@/services/native'
+import type { Variation } from '@/types/app'
+import { variationRatio } from '@/utils/variations'
 
 export interface Size {
   width: number
@@ -28,14 +28,6 @@ const COMMON_RATIOS: Array<[number, number]> = [
   [9, 21],
 ]
 
-export function parseDimensions(raw: string | null | undefined): Size | null {
-  const match = raw?.match(/(\d+)\s*[×x]\s*(\d+)/)
-  if (!match) return null
-  const width = Number(match[1])
-  const height = Number(match[2])
-  return width > 0 && height > 0 ? { width, height } : null
-}
-
 /** Names the closest common ratio (within 1.2 %), otherwise `1.52:1`. */
 export function formatAspectRatio(size: Size | null | undefined): string {
   if (!size || size.width <= 0 || size.height <= 0) return '—'
@@ -55,18 +47,10 @@ export function formatAspectRatio(size: Size | null | undefined): string {
 
 /**
  * Size of the image that is actually shown: measured once loaded, otherwise
- * estimated from the registry so the gallery can reserve space up front.
+ * from the registry so the gallery can reserve space up front.
  */
-export function itemSize(item: WallpaperItem, isDesktop: boolean, measured?: Size): Size {
+export function variationSize(variation: Variation, measured?: Size): Size {
   if (measured) return measured
-  // `dimensions` describes `url`, not the per-orientation variants.
-  if (hasDualVariants(item)) {
-    return isDesktop ? { width: 16, height: 9 } : { width: 9, height: 20 }
-  }
-  const parsed = parseDimensions(item.dimensions)
-  if (parsed) return parsed
-  const orientation = inferOrientation(item)
-  if (orientation === 'landscape') return { width: 16, height: 9 }
-  if (orientation === 'portrait') return { width: 9, height: 16 }
-  return { width: 4, height: 5 }
+  const { width, height } = variation
+  return width && height ? { width, height } : { width: variationRatio(variation), height: 1 }
 }

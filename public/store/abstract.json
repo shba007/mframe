@@ -1,0 +1,66 @@
+{
+  "version": "2",
+  "id": "abstract",
+  "name": "Abstract",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 21V10a7 7 0 0 1 14 0v11\"/><circle cx=\"12\" cy=\"13\" r=\"2.5\"/><path d=\"M2 21h20\"/></svg>",
+  "updatedAt": "2026-12-24T15:07:29.082Z",
+  "items": [
+    {
+      "id": "sage-arches-and-spheres",
+      "title": "Sage Arches and Spheres",
+      "author": "Unsplash",
+      "tags": ["Surreal", "Arches", "Still life"],
+      "palette": ["#292d16", "#4c522e", "#8b8a8a", "#b69669", "#b0afae"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "3:4",
+          "width": 2888,
+          "height": 3840,
+          "url": "https://images.unsplash.com/photo-1712145078397-63fd09bd4929?auto=format&fit=crop&w=2888&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "ribbed-vase-and-curtain",
+      "title": "Ribbed Vase and Curtain",
+      "author": "sreesanth p",
+      "tags": ["Surreal", "Still life", "Warm"],
+      "palette": ["#141007", "#382815", "#523a21", "#825f3c", "#b08f6d"],
+      "variations": [
+        {
+          "motion": "static",
+          "style": "real",
+          "aspect": "3:2",
+          "width": 3840,
+          "height": 2614,
+          "url": "https://images.unsplash.com/photo-1722056133316-451f9d6fb56e?auto=format&fit=crop&w=3840&q=85",
+          "origin": "original"
+        }
+      ]
+    },
+    {
+      "id": "live-ink-flow",
+      "title": "Ink Flow",
+      "author": "Mixkit",
+      "source": "https://mixkit.co/free-stock-video/abstract-video-of-a-liquid-with-dark-ink-flowing-44818/",
+      "license": "Mixkit Stock Video Free License",
+      "licenseUrl": "https://mixkit.co/license/#videoFree",
+      "tags": ["Ink", "Fluid", "Monochrome"],
+      "variations": [
+        {
+          "motion": "live",
+          "style": "real",
+          "aspect": "16:9",
+          "width": 1920,
+          "height": 1080,
+          "url": "https://assets.mixkit.co/videos/44818/44818-thumb-720-0.jpg",
+          "video": "https://assets.mixkit.co/videos/44818/44818-1080.mp4",
+          "origin": "original"
+        }
+      ]
+    }
+  ]
+}

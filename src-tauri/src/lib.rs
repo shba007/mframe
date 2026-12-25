@@ -1,4 +1,5 @@
 mod android_update;
+mod collections;
 mod live;
 mod models;
 mod p2p;
@@ -25,6 +26,12 @@ async fn get_app_snapshot(rt: State<'_, AppRuntime>) -> Result<AppSnapshot, Stri
     Ok(rt.snapshot().await)
 }
 
+/// The window knows the screen's shape on every platform; `width` by `height` in any unit.
+#[tauri::command]
+fn set_screen(width: u32, height: u32) {
+    models::set_screen(width, height);
+}
+
 #[tauri::command]
 async fn fetch_registry(
     app: tauri::AppHandle,
@@ -46,8 +53,14 @@ async fn fetch_registry(
             }
         };
         for item in &mut registry.items {
-            item.url = wallpaper::resolve_registry_item_url(&local_path, &item.url);
-            allow_item_path(&item.url);
+            // Items in the second format have their files in their variations.
+            let own = std::iter::once(&mut item.url).filter(|url| !url.trim().is_empty());
+            let versions = item.variations.iter_mut();
+            let files = versions.flat_map(|v| std::iter::once(&mut v.url).chain(&mut v.video));
+            for file in own.chain(files) {
+                *file = wallpaper::resolve_registry_item_url(&local_path, file);
+                allow_item_path(file);
+            }
             if let Some(variants) = &mut item.variants {
                 if let Some(l) = &mut variants.landscape {
                     *l = wallpaper::resolve_registry_item_url(&local_path, l);
@@ -436,20 +449,7 @@ pub fn run() {
                 .unwrap_or_else(|_| app_data_dir.join("cache"))
                 .join("wallpapers");
             let state_file = app_data_dir.join("state.json");
-            #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
-            let mut persisted = load_persisted(&state_file);
-
-            // Phones set up before they could play videos get the live collection once.
-            // Removing it afterwards sticks.
-            #[cfg(target_os = "android")]
-            let live_added = app_data_dir.join("live-collection-added");
-            #[cfg(target_os = "android")]
-            if !live_added.exists() {
-                let urls = &mut persisted.settings.registry_urls;
-                if !urls.iter().any(|url| url == p2p::LIVE_REGISTRY_URL) {
-                    urls.push(p2p::LIVE_REGISTRY_URL.to_string());
-                }
-            }
+            let persisted = load_persisted(&state_file);
 
             let http_client = build_http_client();
 
@@ -487,16 +487,6 @@ pub fn run() {
             };
 
             spawn_p2p_services(runtime.clone());
-            #[cfg(target_os = "android")]
-            {
-                let runtime = runtime.clone();
-                tauri::async_runtime::spawn(async move {
-                    if !live_added.exists() {
-                        runtime.persist().await;
-                        let _ = tokio::fs::write(&live_added, "").await;
-                    }
-                });
-            }
             app.manage(runtime);
 
             #[cfg(desktop)]
@@ -518,6 +508,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_snapshot,
+            set_screen,
             fetch_registry,
             apply_wallpaper,
             pair_device,
