@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, Request, State};
@@ -19,8 +19,8 @@ use totp_rs::Totp;
 use crate::live;
 use crate::models::{
     ActiveWallpaperState, AppSettings, AppSnapshot, DiscoveredPeer, PairRequest, PairResponse,
-    PairedPeerRecord, PersistedState, StateResponse, SyncRequest, WallpaperItem, WallpaperProgress,
-    current_platform, now_ms,
+    PairedPeerRecord, PairingLost, PersistedState, StateResponse, SyncRequest, UnpairRequest,
+    WallpaperItem, WallpaperProgress, current_platform, now_ms,
 };
 use crate::peer_files::PeerFiles;
 use crate::{collections, peer_files, wallpaper};
@@ -112,9 +112,14 @@ pub struct AppRuntime {
     pub files: PeerFiles,
     /// The wallpaper whose download failed last. It is tried again, but reported once.
     pub failed_sync: Arc<Mutex<Option<String>>>,
+    /// One save at a time, so an older state never ends up over a newer one.
+    pub save_lock: Arc<Mutex<()>>,
     /// What the tests would have seen on screen.
     #[cfg(test)]
     pub shown: Arc<std::sync::Mutex<Vec<(PathBuf, Option<PathBuf>)>>>,
+    /// What the tests' user was told about pairings.
+    #[cfg(test)]
+    pub lost: Arc<std::sync::Mutex<Vec<PairingLost>>>,
 }
 
 pub struct RuntimeInner {
@@ -208,11 +213,19 @@ fn default_device_name() -> String {
 }
 
 pub fn load_persisted(state_file: &PathBuf) -> PersistedState {
-    if let Ok(raw) = std::fs::read_to_string(state_file)
-        && let Ok(mut parsed) = serde_json::from_str::<PersistedState>(&raw)
-    {
-        parsed.settings.registry_urls = collections::migrate(&parsed.settings.registry_urls);
-        return parsed;
+    if let Ok(raw) = std::fs::read_to_string(state_file) {
+        match serde_json::from_str::<PersistedState>(&raw) {
+            Ok(mut parsed) => {
+                parsed.settings.registry_urls =
+                    collections::migrate(&parsed.settings.registry_urls);
+                return parsed;
+            }
+            Err(err) => {
+                // The next save would replace it, and the pairings with it.
+                log::error!("The saved state cannot be read: {err}");
+                let _ = std::fs::copy(state_file, state_file.with_extension("unreadable.json"));
+            }
+        }
     }
 
     PersistedState {
@@ -270,6 +283,7 @@ impl AppRuntime {
     }
 
     pub async fn persist(&self) {
+        let _one_at_a_time = self.save_lock.lock().await;
         let payload = {
             let guard = self.inner.read().await;
             PersistedState {
@@ -305,7 +319,8 @@ impl AppRuntime {
                     platform: p.platform.clone(),
                     host: p.host.clone(),
                     port: p.port,
-                    paired: true,
+                    paired: !p.refused,
+                    needs_pairing: p.refused,
                     online: false,
                     last_seen_ms: p.paired_at_ms,
                 },
@@ -313,11 +328,12 @@ impl AppRuntime {
         }
 
         for (id, d) in &guard.discovered {
-            let is_paired = guard.paired_peers.iter().any(|p| &p.device_id == id);
+            let record = guard.paired_peers.iter().find(|p| &p.device_id == id);
             peer_map.insert(
                 id.clone(),
                 DiscoveredPeer {
-                    paired: is_paired,
+                    paired: record.is_some_and(|p| !p.refused),
+                    needs_pairing: record.is_some_and(|p| p.refused),
                     ..d.clone()
                 },
             );
@@ -325,8 +341,8 @@ impl AppRuntime {
 
         let mut peers: Vec<DiscoveredPeer> = peer_map.into_values().collect();
         peers.sort_by(|a, b| {
-            b.paired
-                .cmp(&a.paired)
+            (b.paired || b.needs_pairing)
+                .cmp(&(a.paired || a.needs_pairing))
                 .then_with(|| b.online.cmp(&a.online))
         });
 
@@ -380,7 +396,8 @@ impl AppRuntime {
     /// Sends a wallpaper to the paired devices that do not have it yet: all of them for a pick
     /// made here, all but the sender for one that came from another device. That way it gets
     /// from A through B to C. Devices that have it already ignore it, so it cannot circle.
-    pub async fn broadcast_wallpaper(&self, state: ActiveWallpaperState) {
+    /// Counts the devices that took it in `reached`.
+    pub async fn broadcast_wallpaper(&self, state: ActiveWallpaperState, reached: &AtomicUsize) {
         let peers: Vec<_> = {
             let guard = self.inner.read().await;
             let knows = |id: &str| {
@@ -402,10 +419,17 @@ impl AppRuntime {
             tauri::async_runtime::spawn(async move { files.get_all(&state).await });
         }
 
-        self.push(&state, peers).await;
+        self.push(&state, peers, reached).await;
     }
 
-    async fn push(&self, state: &ActiveWallpaperState, peers: Vec<PairedPeerRecord>) {
+    async fn push(
+        &self,
+        state: &ActiveWallpaperState,
+        peers: Vec<PairedPeerRecord>,
+        reached: &AtomicUsize,
+    ) {
+        let picked_here = state.source_device_id == self.inner.read().await.settings.device_id;
+        let missed = picked_here.then(|| state.item.title.clone());
         let state = peer_files::for_peers(state);
 
         // Fan out to all paired devices concurrently instead of sequentially.
@@ -416,34 +440,146 @@ impl AppRuntime {
             tasks.push(tauri::async_runtime::spawn(async move {
                 let url = format_peer_url(&peer.host, peer.port, "/sync");
                 let req = SyncRequest {
-                    token: peer.token,
+                    token: peer.token.clone(),
                     state: req_state,
                 };
-                if let Err(err) = client
+                match client
                     .post(url)
                     .timeout(std::time::Duration::from_secs(4))
                     .json(&req)
                     .send()
                     .await
                 {
-                    log::warn!(
-                        "Failed to push sync to {} ({}:{}): {err}",
-                        peer.name,
-                        peer.host,
-                        peer.port
-                    );
+                    Ok(resp) => Some((peer, Answer::read(resp).await)),
+                    Err(err) => {
+                        log::warn!(
+                            "Failed to push sync to {} ({}:{}): {err}",
+                            peer.name,
+                            peer.host,
+                            peer.port
+                        );
+                        None
+                    }
                 }
             }));
         }
 
         for task in tasks {
-            let _ = task.await;
+            match task.await {
+                Ok(Some((peer, Answer::Accepted(_)))) => {
+                    reached.fetch_add(1, Ordering::Relaxed);
+                    self.pairing_works(&peer).await;
+                }
+                Ok(Some((peer, Answer::Refused(by)))) => {
+                    self.pairing_refused(&peer, by.as_deref(), missed.clone())
+                        .await;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A paired device does not know the token any more. The user hears of it once, and
+    /// again for every wallpaper that does not get there.
+    async fn pairing_refused(
+        &self,
+        peer: &PairedPeerRecord,
+        by: Option<&str>,
+        missed: Option<String>,
+    ) {
+        let is_news =
+            {
+                let mut guard = self.inner.write().await;
+                let guard = &mut *guard;
+                // Older versions do not say who they are; then discovery has to know.
+                let is_that_device = match by {
+                    Some(id) => id == peer.device_id,
+                    None => guard
+                        .discovered
+                        .get(&peer.device_id)
+                        .is_some_and(|d| d.online && d.host == peer.host),
+                };
+                // It may have been paired again in the meantime.
+                let Some(record) = guard.paired_peers.iter_mut().find(|p| {
+                    is_that_device && p.device_id == peer.device_id && p.token == peer.token
+                }) else {
+                    return;
+                };
+                !std::mem::replace(&mut record.refused, true)
+            };
+        if is_news {
+            log::warn!("{} has to be paired again", peer.name);
+            self.persist().await;
+            self.emit_snapshot().await;
+        }
+        if is_news || missed.is_some() {
+            self.report_pairing_lost(peer, missed, false);
+        }
+    }
+
+    fn report_pairing_lost(&self, peer: &PairedPeerRecord, missed: Option<String>, removed: bool) {
+        let lost = PairingLost {
+            device_id: peer.device_id.clone(),
+            name: peer.name.clone(),
+            missed,
+            removed,
+        };
+        #[cfg(test)]
+        self.lost.lock().unwrap().push(lost.clone());
+        self.emit("pairing-lost", lost);
+    }
+
+    async fn pairing_works(&self, peer: &PairedPeerRecord) {
+        let is_same = |p: &PairedPeerRecord| {
+            p.refused && p.device_id == peer.device_id && p.token == peer.token
+        };
+        if !self.inner.read().await.paired_peers.iter().any(is_same) {
+            return;
+        }
+        {
+            let mut guard = self.inner.write().await;
+            for record in guard.paired_peers.iter_mut().filter(|p| is_same(p)) {
+                record.refused = false;
+            }
+        }
+        self.persist().await;
+        self.emit_snapshot().await;
+    }
+
+    /// Ends a pairing and lets the other device know. One that is offline finds out from the
+    /// refusal it gets.
+    pub async fn unpair(&self, device_id: &str) {
+        let removed: Vec<_> = {
+            let mut guard = self.inner.write().await;
+            let (removed, kept) = std::mem::take(&mut guard.paired_peers)
+                .into_iter()
+                .partition(|p| p.device_id == device_id);
+            guard.paired_peers = kept;
+            removed
+        };
+        self.persist().await;
+        self.emit_snapshot().await;
+        for peer in removed {
+            let client = self.http_client.clone();
+            tauri::async_runtime::spawn(async move {
+                let sent = client
+                    .post(format_peer_url(&peer.host, peer.port, "/unpair"))
+                    .timeout(Duration::from_secs(4))
+                    .json(&UnpairRequest { token: peer.token })
+                    .send()
+                    .await;
+                if let Err(err) = sent {
+                    log::info!("{} was not told of the unpairing: {err}", peer.name);
+                }
+            });
         }
     }
 
     fn pass_on(&self, state: &ActiveWallpaperState) {
         let (rt, state) = (self.clone(), state.clone());
-        tauri::async_runtime::spawn(async move { rt.broadcast_wallpaper(state).await });
+        tauri::async_runtime::spawn(async move {
+            rt.broadcast_wallpaper(state, &AtomicUsize::new(0)).await
+        });
     }
 
     /// Whether this device moved on to a newer wallpaper than `state`.
@@ -782,15 +918,7 @@ impl AppRuntime {
                     .send()
                     .await
                     .ok()?;
-                if !resp.status().is_success() {
-                    return None;
-                }
-                let parsed = resp.json::<StateResponse>().await.ok()?;
-                if parsed.ok {
-                    Some((peer, parsed.active_wallpaper))
-                } else {
-                    None
-                }
+                Some((peer, Answer::read(resp).await))
             }));
         }
 
@@ -799,7 +927,22 @@ impl AppRuntime {
         let mut behind: Vec<PairedPeerRecord> = Vec::new();
         let mut responded_peers: Vec<PairedPeerRecord> = Vec::new();
         for task in tasks {
-            if let Ok(Some((peer, maybe_state))) = task.await {
+            let (peer, answer) = match task.await {
+                Ok(Some((peer, Answer::Refused(by)))) => {
+                    self.pairing_refused(&peer, by.as_deref(), None).await;
+                    continue;
+                }
+                Ok(Some(answered)) => answered,
+                _ => continue,
+            };
+            if let Answer::Accepted(body) = answer
+                && let Ok(StateResponse {
+                    ok: true,
+                    active_wallpaper: maybe_state,
+                    ..
+                }) = serde_json::from_slice(&body)
+            {
+                self.pairing_works(&peer).await;
                 let remote = maybe_state.map(|state| peer_files::received(state, &peer.device_id));
                 // A device that missed our wallpaper is sent it, as it may not see us itself.
                 if let Some(ours) = current.as_ref().filter(|ours| !ours.local_only)
@@ -843,6 +986,7 @@ impl AppRuntime {
                         host: peer.host,
                         port: peer.port,
                         paired: true,
+                        needs_pairing: false,
                         online: true,
                         last_seen_ms: now_ms(),
                     });
@@ -853,7 +997,7 @@ impl AppRuntime {
         if newest.is_none()
             && let Some(ours) = &current
         {
-            self.push(ours, behind).await;
+            self.push(ours, behind, &AtomicUsize::new(0)).await;
         }
 
         if let Some((winner, true)) = newest {
@@ -881,6 +1025,30 @@ impl AppRuntime {
     }
 }
 
+/// What a paired device says to a request with its token.
+enum Answer {
+    Accepted(Vec<u8>),
+    /// It does not know the token. Holds its device id, where it gives one.
+    Refused(Option<String>),
+    Failed,
+}
+
+impl Answer {
+    async fn read(resp: reqwest::Response) -> Self {
+        let status = resp.status();
+        let body = resp.bytes().await.map(|b| b.to_vec()).unwrap_or_default();
+        if status.is_success() {
+            Self::Accepted(body)
+        } else if status == reqwest::StatusCode::UNAUTHORIZED {
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            Self::Refused(body["deviceId"].as_str().map(String::from))
+        } else {
+            log::warn!("A paired device answered {status}");
+            Self::Failed
+        }
+    }
+}
+
 fn peer_routes(runtime: AppRuntime) -> Router {
     let files = peer_files::file_routes(runtime.files.clone());
     Router::new()
@@ -888,6 +1056,7 @@ fn peer_routes(runtime: AppRuntime) -> Router {
         .route("/state", get(handle_state))
         .route("/pair", post(handle_pair))
         .route("/sync", post(handle_sync))
+        .route("/unpair", post(handle_unpair))
         .with_state(runtime.clone())
         .merge(files)
         .route_layer(middleware::from_fn_with_state(runtime, remember_address))
@@ -1070,6 +1239,7 @@ pub fn spawn_p2p_services(runtime: AppRuntime) {
                                     host: rhost,
                                     port,
                                     paired: is_paired,
+                                    needs_pairing: false,
                                     online: true,
                                     last_seen_ms: now_ms(),
                                 },
@@ -1140,6 +1310,7 @@ async fn handle_state(
             Json(StateResponse {
                 ok: false,
                 active_wallpaper: None,
+                device_id: Some(guard.settings.device_id.clone()),
             }),
         );
     }
@@ -1152,8 +1323,31 @@ async fn handle_state(
                 .as_ref()
                 .filter(|w| !w.local_only)
                 .map(peer_files::for_peers),
+            device_id: Some(guard.settings.device_id.clone()),
         }),
     )
+}
+
+/// The other device ended the pairing.
+async fn handle_unpair(State(rt): State<AppRuntime>, Json(req): Json<UnpairRequest>) -> StatusCode {
+    let peer = {
+        let mut guard = rt.inner.write().await;
+        let record = guard
+            .paired_peers
+            .iter_mut()
+            .find(|p| !p.token.is_empty() && constant_time_eq_str(&p.token, &req.token));
+        let Some(record) = record else {
+            return StatusCode::UNAUTHORIZED;
+        };
+        if std::mem::replace(&mut record.refused, true) {
+            return StatusCode::OK;
+        }
+        record.clone()
+    };
+    rt.persist().await;
+    rt.emit_snapshot().await;
+    rt.report_pairing_lost(&peer, None, true);
+    StatusCode::OK
 }
 
 async fn handle_pair(
@@ -1236,6 +1430,7 @@ async fn handle_pair(
             port: req.port,
             token: token.clone(),
             paired_at_ms: paired_at,
+            refused: false,
         });
         guard.discovered.insert(
             req.device_id.clone(),
@@ -1246,6 +1441,7 @@ async fn handle_pair(
                 host: peer_host,
                 port: req.port,
                 paired: true,
+                needs_pairing: false,
                 online: true,
                 last_seen_ms: paired_at,
             },
@@ -1280,10 +1476,11 @@ async fn handle_sync(
     State(rt): State<AppRuntime>,
     Json(req): Json<SyncRequest>,
 ) -> (StatusCode, Json<serde_json::Value>) {
+    let my_id = rt.inner.read().await.settings.device_id.clone();
     let refuse = |code: StatusCode, error: &str| {
         (
             code,
-            Json(serde_json::json!({ "ok": false, "error": error })),
+            Json(serde_json::json!({ "ok": false, "error": error, "deviceId": my_id })),
         )
     };
     let (state, on_peer, is_newer, auto_apply, default_target) = {

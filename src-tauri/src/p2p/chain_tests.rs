@@ -63,6 +63,8 @@ impl Device {
             peer_fetch_lock: Default::default(),
             failed_sync: Default::default(),
             shown: Default::default(),
+            lost: Default::default(),
+            save_lock: Default::default(),
         };
         let mut device = Self {
             rt,
@@ -158,8 +160,26 @@ impl Device {
     async fn pick_item(&self, item: WallpaperItem, sync: bool) {
         let active = self.rt.pick(item, "both".to_string(), sync).await;
         if sync {
-            self.rt.broadcast_wallpaper(active).await;
+            self.rt
+                .broadcast_wallpaper(active, &AtomicUsize::new(0))
+                .await;
         }
+    }
+
+    /// How the devices page shows another device: paired, to be paired again, or neither.
+    async fn sees(&self, other: &Device) -> &'static str {
+        let id = other.id().await;
+        let peers = self.rt.snapshot().await.peers;
+        match peers.iter().find(|p| p.device_id == id) {
+            Some(p) if p.paired && p.needs_pairing => "both",
+            Some(p) if p.paired => "paired",
+            Some(p) if p.needs_pairing => "pair again",
+            _ => "stranger",
+        }
+    }
+
+    fn told(&self) -> Vec<PairingLost> {
+        std::mem::take(&mut *self.rt.lost.lock().unwrap())
     }
 
     async fn active(&self) -> Option<String> {
@@ -218,6 +238,7 @@ async fn pair(a: &Device, b: &Device) {
             port: to.rt.port,
             token: token.clone(),
             paired_at_ms: 0,
+            refused: false,
         };
         from.rt.inner.write().await.paired_peers.push(record);
     }
@@ -370,8 +391,12 @@ async fn older_picks_never_replace_newer_ones() {
     a.wait_active("newest").await;
     c.wait_active("newest").await;
 
-    a.rt.push(&old, a.rt.inner.read().await.paired_peers.clone())
-        .await;
+    a.rt.push(
+        &old,
+        a.rt.inner.read().await.paired_peers.clone(),
+        &AtomicUsize::new(0),
+    )
+    .await;
     for device in [&a, &b, &c] {
         device.rt.reconcile_with_peers().await;
     }
@@ -439,6 +464,7 @@ async fn joins_real_devices() {
             port: DEFAULT_PORT,
             token: paired.token.unwrap(),
             paired_at_ms: now_ms(),
+            refused: false,
         });
     }
     device.rt.reconcile_with_peers().await;
@@ -501,4 +527,159 @@ async fn a_device_that_moved_is_found_again_when_it_calls() {
     b.rt.reconcile_with_peers().await;
     b.wait_active("missed").await;
     assert_eq!(a.rt.inner.read().await.paired_peers[0].host, "127.0.0.1");
+}
+
+/// The phone lost the pairing and nobody said so: the PC went on showing it as paired, and
+/// wallpapers did not arrive.
+#[tokio::test]
+async fn a_refusal_shows_and_every_missed_wallpaper_is_reported() {
+    let (pc, phone) = (Device::new("pc").await, Device::new("phone").await);
+    pair(&pc, &phone).await;
+    let kept = std::mem::take(&mut phone.rt.inner.write().await.paired_peers);
+
+    for id in ["one", "two"] {
+        pc.pick(id, 90, false).await;
+        let told = pc.told();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].name, "phone");
+        assert!(told[0].missed.is_some() && !told[0].removed);
+        assert_eq!(pc.sees(&phone).await, "pair again");
+    }
+    // Looking for news every two minutes does not nag.
+    pc.rt.reconcile_with_peers().await;
+    assert!(pc.told().is_empty());
+    let saved = load_persisted(&pc.rt.state_file);
+    assert!(saved.paired_peers[0].refused);
+
+    // A phone that knows the PC after all is simply paired again, and catches up.
+    phone.rt.inner.write().await.paired_peers = kept;
+    pc.rt.reconcile_with_peers().await;
+    assert_eq!(pc.sees(&phone).await, "paired");
+    phone.wait_active("two").await;
+}
+
+#[tokio::test]
+async fn a_lost_pairing_is_noticed_without_picking_anything() {
+    let (pc, phone) = (Device::new("pc").await, Device::new("phone").await);
+    pair(&pc, &phone).await;
+    // The answer with the new token never got to the phone.
+    pc.rt.inner.write().await.paired_peers[0].token = "new".to_string();
+    pc.rt.reconcile_with_peers().await;
+    phone.rt.reconcile_with_peers().await;
+    assert_eq!(pc.sees(&phone).await, "pair again");
+    assert_eq!(phone.sees(&pc).await, "pair again");
+    let told = pc.told();
+    assert!(told.len() == 1 && told[0].missed.is_none());
+
+    // Pairing again, as the app does it, clears it.
+    let pin = current_totp_pin(&pc.rt.inner.read().await.totp);
+    let answer: PairResponse = phone
+        .rt
+        .http_client
+        .post(format_peer_url("127.0.0.1", pc.rt.port, "/pair"))
+        .json(&PairRequest {
+            pin,
+            device_id: phone.id().await,
+            name: "phone".to_string(),
+            platform: "test".to_string(),
+            port: phone.rt.port,
+        })
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(pc.sees(&phone).await, "paired");
+    {
+        let mut guard = phone.rt.inner.write().await;
+        guard.paired_peers[0].token = answer.token.unwrap();
+    }
+    phone.rt.reconcile_with_peers().await;
+    assert_eq!(phone.sees(&pc).await, "paired");
+    pc.pick("after", 90, false).await;
+    phone.wait_active("after").await;
+}
+
+/// Another device has the old address of the phone now. Its refusal says nothing.
+#[tokio::test]
+async fn a_stranger_at_the_old_address_does_not_end_a_pairing() {
+    let (pc, phone) = (Device::new("pc").await, Device::new("phone").await);
+    let stranger = Device::new("stranger").await;
+    pair(&pc, &phone).await;
+    pc.rt.inner.write().await.paired_peers[0].port = stranger.rt.port;
+    pc.pick("missed", 90, false).await;
+    pc.rt.reconcile_with_peers().await;
+    assert_eq!(pc.sees(&phone).await, "paired");
+    assert!(pc.told().is_empty());
+}
+
+#[tokio::test]
+async fn the_other_device_learns_that_a_pairing_ended() {
+    let (pc, phone) = (Device::new("pc").await, Device::new("phone").await);
+    pair(&pc, &phone).await;
+    phone.rt.unpair("pc").await;
+    until("the PC knows", async || {
+        pc.sees(&phone).await == "pair again"
+    })
+    .await;
+    assert_eq!(phone.sees(&pc).await, "stranger");
+    let told = pc.told();
+    assert!(told.len() == 1 && told[0].removed);
+
+    // Someone without the token cannot end one.
+    pair(&phone, &pc).await;
+    let forged = phone
+        .rt
+        .http_client
+        .post(format_peer_url("127.0.0.1", phone.rt.port, "/unpair"))
+        .json(&UnpairRequest {
+            token: "guess".to_string(),
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(forged.status().as_u16(), 401);
+    assert_eq!(phone.sees(&pc).await, "paired");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_last_state_is_the_one_that_is_saved() {
+    let (a, b) = (Device::new("a").await, Device::new("b").await);
+    pair(&a, &b).await;
+    for round in 0..40 {
+        let mut saves = Vec::new();
+        for n in 0..8 {
+            a.rt.inner.write().await.paired_peers[0].token = format!("{round}-{n}");
+            let rt = a.rt.clone();
+            saves.push(tokio::spawn(async move { rt.persist().await }));
+        }
+        for save in saves {
+            save.await.unwrap();
+        }
+        let saved = load_persisted(&a.rt.state_file);
+        assert_eq!(saved.paired_peers.len(), 1, "round {round}");
+        assert_eq!(saved.paired_peers[0].token, format!("{round}-7"));
+    }
+}
+
+#[tokio::test]
+async fn an_update_keeps_the_pairings_and_an_unreadable_file_is_kept() {
+    let (a, b) = (Device::new("a").await, Device::new("b").await);
+    pair(&a, &b).await;
+    a.rt.persist().await;
+    // As version 0.1.8 saved it.
+    let raw = std::fs::read_to_string(&a.rt.state_file).unwrap();
+    let mut old: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let peer = old["pairedPeers"][0].as_object_mut().unwrap();
+    assert!(peer.remove("refused").is_some());
+    std::fs::write(&a.rt.state_file, old.to_string()).unwrap();
+    let loaded = load_persisted(&a.rt.state_file);
+    assert_eq!(loaded.settings.device_id, "a");
+    assert!(loaded.paired_peers.len() == 1 && !loaded.paired_peers[0].refused);
+
+    std::fs::write(&a.rt.state_file, "{ half").unwrap();
+    assert!(load_persisted(&a.rt.state_file).paired_peers.is_empty());
+    let copy = a.rt.state_file.with_extension("unreadable.json");
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), "{ half");
 }

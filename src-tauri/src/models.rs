@@ -247,6 +247,9 @@ pub struct DiscoveredPeer {
     pub port: u16,
     pub paired: bool,
     pub online: bool,
+    /// It was paired but no longer accepts this device. Never together with `paired`.
+    #[serde(default)]
+    pub needs_pairing: bool,
     pub last_seen_ms: i64,
 }
 
@@ -260,6 +263,28 @@ pub struct PairedPeerRecord {
     pub port: u16,
     pub token: String,
     pub paired_at_ms: i64,
+    /// The device refused the token, or removed the pairing. Kept, because a device that
+    /// accepts the token after all is simply paired again.
+    #[serde(default)]
+    pub refused: bool,
+}
+
+/// Tells the user that a device has to be paired again.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingLost {
+    pub device_id: String,
+    pub name: String,
+    /// The wallpaper picked here that did not reach it.
+    pub missed: Option<String>,
+    /// The other device ended the pairing itself.
+    pub removed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnpairRequest {
+    pub token: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -333,6 +358,10 @@ pub struct SyncRequest {
 pub struct StateResponse {
     pub ok: bool,
     pub active_wallpaper: Option<ActiveWallpaperState>,
+    /// Who answers. An address can belong to another device by now, whose refusal says
+    /// nothing about the one that was meant.
+    #[serde(default)]
+    pub device_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

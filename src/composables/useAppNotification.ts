@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { useIntervalFn, useTimeoutFn, useWebNotification } from '@vueuse/core'
-import type { ActiveWallpaperState, WallpaperProgress } from '@/types/app'
+import type { ActiveWallpaperState, PairingLost, WallpaperProgress } from '@/types/app'
 
 export type ToastType = 'ok' | 'error'
 
@@ -13,6 +13,7 @@ const toastMessage = ref<string | null>(null)
 const toastType = ref<ToastType>('ok')
 const syncToast = ref<ActiveWallpaperState | null>(null)
 const pinToast = ref<PinToastState | null>(null)
+const pairingToast = ref<PairingLost | null>(null)
 const progressToast = ref<WallpaperProgress | null>(null)
 let lastNotifiedSyncTs = 0
 
@@ -23,6 +24,8 @@ let startToastTimer = () => {}
 let stopToastTimer = () => {}
 let startSyncToastTimer = () => {}
 let stopSyncToastTimer = () => {}
+let startPairingToastTimer = () => {}
+let stopPairingToastTimer = () => {}
 let pausePinCountdown = () => {}
 let resumePinCountdown = () => {}
 
@@ -59,6 +62,17 @@ function ensureTimers() {
   )
   startSyncToastTimer = syncTimer.start
   stopSyncToastTimer = syncTimer.stop
+
+  // Longer than the others: there is something to do.
+  const pairingTimer = useTimeoutFn(
+    () => {
+      pairingToast.value = null
+    },
+    12000,
+    { immediate: false },
+  )
+  startPairingToastTimer = pairingTimer.start
+  stopPairingToastTimer = pairingTimer.stop
 
   const pinInterval = useIntervalFn(
     () => {
@@ -123,6 +137,17 @@ export function useAppNotification() {
     syncToast.value = null
   }
 
+  function showPairingToast(lost: PairingLost) {
+    pairingToast.value = lost
+    stopPairingToastTimer()
+    startPairingToastTimer()
+  }
+
+  function dismissPairingToast() {
+    stopPairingToastTimer()
+    pairingToast.value = null
+  }
+
   function showPinToast(pin: string, ttl: number) {
     pinToast.value = { pin, ttl: Math.max(1, ttl) }
     pausePinCountdown()
@@ -152,6 +177,7 @@ export function useAppNotification() {
     toastType,
     syncToast,
     pinToast,
+    pairingToast,
     progressToast,
     webNotificationsSupported,
     showNativeWebNotification,
@@ -159,6 +185,8 @@ export function useAppNotification() {
     showSyncToast,
     markSyncSeen,
     dismissSyncToast,
+    showPairingToast,
+    dismissPairingToast,
     showPinToast,
     dismissPinToast,
     updateProgressToast,

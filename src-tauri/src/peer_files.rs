@@ -673,6 +673,7 @@ mod tests {
                 default_remote_target: "both".to_string(),
             },
             paired_peers: vec![PairedPeerRecord {
+                refused: false,
                 device_id: "phone".to_string(),
                 name: "Phone".to_string(),
                 platform: "android".to_string(),

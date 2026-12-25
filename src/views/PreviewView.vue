@@ -615,6 +615,16 @@ const roundButton =
                   }}
                 </template>
               </p>
+              <p v-if="store.lostPeers.length" class="mt-1 text-xs text-danger">
+                {{ store.lostPeers.map((p) => p.name).join(', ') }}
+                {{ store.lostPeers.length === 1 ? 'needs' : 'need' }} pairing again.
+                <RouterLink
+                  :to="{ path: '/devices', query: { pair: store.lostPeers[0]?.deviceId } }"
+                  class="underline"
+                >
+                  Pair again
+                </RouterLink>
+              </p>
             </div>
             <input v-model="syncToPeers" type="checkbox" />
           </label>

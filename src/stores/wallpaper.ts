@@ -28,7 +28,10 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     () => snapshot.value?.settings.registryUrls ?? native.DEFAULT_REGISTRY_URLS,
   )
   const pairedCount = computed(() => snapshot.value?.peers.filter((p) => p.paired).length ?? 0)
-  const onlineCount = computed(() => snapshot.value?.peers.filter((p) => p.online).length ?? 0)
+  const onlineCount = computed(
+    () => snapshot.value?.peers.filter((p) => p.online && !p.needsPairing).length ?? 0,
+  )
+  const lostPeers = computed(() => snapshot.value?.peers.filter((p) => p.needsPairing) ?? [])
 
   // Shared by the gallery and the preview, so next/previous follows what is on screen.
   // A collection is one registry, keyed by its URL; `null` shows everything.
@@ -150,6 +153,9 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
       await native.onWallpaperSynced((state) => {
         notifications.showSyncToast(state)
       })
+      await native.onPairingLost((lost) => {
+        notifications.showPairingToast(lost)
+      })
       await native.onWallpaperProgress((progress) => {
         notifications.updateProgressToast(progress)
       })
@@ -225,6 +231,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
   async function pair(host: string, port: number, pin: string) {
     try {
       snapshot.value = await native.pairDevice(host, port, pin)
+      notifications.dismissPairingToast()
       notifications.showToast('Device paired successfully')
       return true
     } catch (error) {
@@ -301,6 +308,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     isPlatformLoaded,
     isDesktop,
     pairedCount,
+    lostPeers,
     onlineCount,
     collectionFilter,
     collections,

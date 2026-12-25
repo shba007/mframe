@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import QrPairPanel from '@/components/QrPairPanel.vue'
 import { useWallpaperStore } from '@/stores/wallpaper'
 import { useAppNotification } from '@/composables/useAppNotification'
@@ -14,6 +15,21 @@ const showManualPair = ref(false)
 
 const pairingPeerId = ref<string | null>(null)
 const peerPinInput = ref('')
+
+// "Pair again" elsewhere in the app leads straight to the device.
+const route = useRoute()
+watch(
+  () => route.query.pair,
+  async (deviceId) => {
+    if (typeof deviceId !== 'string') return
+    pairingPeerId.value = deviceId
+    await nextTick()
+    // Below the QR code on a phone.
+    const row = document.querySelector(`[data-peer="${CSS.escape(deviceId)}"]`)
+    row?.scrollIntoView?.({ block: 'center' })
+  },
+  { immediate: true, flush: 'post' },
+)
 
 const hostAddress = computed(() => {
   const snap = store.snapshot
@@ -137,13 +153,18 @@ async function handlePairDiscovered(host: string, port: number) {
         </div>
 
         <div v-else class="divide-y divide-border-subtle border-b border-border-subtle">
-          <div v-for="peer in store.snapshot.peers" :key="peer.deviceId" class="px-4 py-3.5">
+          <div
+            v-for="peer in store.snapshot.peers"
+            :key="peer.deviceId"
+            :data-peer="peer.deviceId"
+            class="px-4 py-3.5"
+          >
             <div class="flex items-center justify-between gap-3">
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <span
                     class="h-2 w-2 shrink-0 rounded-full"
-                    :class="peer.online ? 'bg-success' : 'bg-dim'"
+                    :class="peer.needsPairing ? 'bg-danger' : peer.online ? 'bg-success' : 'bg-dim'"
                   />
                   <p class="truncate text-sm font-medium text-text-primary">{{ peer.name }}</p>
                   <span
@@ -155,6 +176,9 @@ async function handlePairDiscovered(host: string, port: number) {
                 <p class="mt-0.5 font-mono text-[11px] text-text-muted">
                   {{ peer.host }}:{{ peer.port }}
                 </p>
+                <p v-if="peer.needsPairing" class="mt-1 text-xs text-danger">
+                  Needs pairing again. Wallpapers do not reach it.
+                </p>
               </div>
 
               <button
@@ -165,18 +189,31 @@ async function handlePairDiscovered(host: string, port: number) {
               >
                 Unpair
               </button>
-              <button
-                v-else
-                type="button"
-                class="shrink-0 cursor-pointer rounded-[8px] bg-accent px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity duration-150 hover:opacity-90"
-                @click="togglePeerPair(peer.deviceId)"
-              >
-                Pair
-              </button>
+              <div v-else class="flex shrink-0 items-center gap-2">
+                <button
+                  v-if="peer.needsPairing"
+                  type="button"
+                  class="cursor-pointer px-1.5 py-1.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:text-danger"
+                  @click="store.unpair(peer.deviceId)"
+                >
+                  Remove
+                </button>
+                <button
+                  type="button"
+                  class="cursor-pointer rounded-[8px] bg-accent px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity duration-150 hover:opacity-90"
+                  @click="togglePeerPair(peer.deviceId)"
+                >
+                  {{ peer.needsPairing ? 'Pair again' : 'Pair' }}
+                </button>
+              </div>
             </div>
 
             <div class="expand-panel" :data-open="!peer.paired && pairingPeerId === peer.deviceId">
               <div class="expand-inner">
+                <p v-if="peer.needsPairing" class="mt-3 text-xs text-text-secondary">
+                  Open Devices in MFrame on {{ peer.name }}, tap “Show 6-digit code” and enter it
+                  here.
+                </p>
                 <div class="mt-3 flex items-center gap-2 border-t border-border-subtle pt-3">
                   <input
                     v-model="peerPinInput"

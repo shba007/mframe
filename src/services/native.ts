@@ -6,6 +6,7 @@ import { normalizeRegistry } from '@/utils/variations'
 import type {
   ActiveWallpaperState,
   AppSnapshot,
+  PairingLost,
   WallpaperItem,
   WallpaperProgress,
   WallpaperRegistry,
@@ -237,6 +238,13 @@ export async function onWallpaperSynced(
 ): Promise<UnlistenFn | null> {
   if (!isTauriRuntime()) return null
   return listen<ActiveWallpaperState>('wallpaper-synced', (event) => handler(event.payload))
+}
+
+export async function onPairingLost(
+  handler: (lost: PairingLost) => void,
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null
+  return listen<PairingLost>('pairing-lost', (event) => handler(event.payload))
 }
 
 export async function onWallpaperProgress(

@@ -34,6 +34,13 @@ function openSyncedWallpaper() {
   }
 }
 
+function pairAgain() {
+  const lost = notify.pairingToast.value
+  if (!lost) return
+  notify.dismissPairingToast()
+  void router.push({ path: '/devices', query: { pair: lost.deviceId } })
+}
+
 async function copyPinToast() {
   const active = notify.pinToast.value
   if (!active) return
@@ -289,6 +296,52 @@ function formatPin(pin: string) {
       </button>
     </Transition>
 
+    <!-- Dynamic Island toast when a device has to be paired again -->
+    <Transition
+      enter-active-class="transition duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      enter-from-class="scale-75 -translate-y-4 opacity-0"
+      enter-to-class="scale-100 translate-y-0 opacity-100"
+      leave-active-class="transition duration-200 ease-in"
+      leave-from-class="scale-100 translate-y-0 opacity-100"
+      leave-to-class="scale-75 -translate-y-4 opacity-0"
+    >
+      <div
+        v-if="
+          notify.pairingToast.value &&
+          !notify.syncToast.value &&
+          !notify.pinToast.value &&
+          !(notify.progressToast.value && route.name !== 'preview')
+        "
+        role="alert"
+        class="fixed left-1/2 z-50 flex w-max max-w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-3 rounded-[22px] border border-danger/60 bg-[#0b0b0f] py-1.5 pr-1.5 pl-4 text-white shadow-[0_10px_30px_rgba(0,0,0,0.45)]"
+        :style="{ top: 'calc(env(safe-area-inset-top, 0px) + var(--mf-titlebar-h) + 0.65rem)' }"
+      >
+        <div class="min-w-0">
+          <p class="font-display text-xs font-semibold leading-tight text-white">
+            {{
+              notify.pairingToast.value.removed
+                ? `${notify.pairingToast.value.name} ended the pairing`
+                : `${notify.pairingToast.value.name} needs pairing again`
+            }}
+          </p>
+          <p class="mt-0.5 text-[11px] leading-snug text-white/70">
+            {{
+              notify.pairingToast.value.missed
+                ? `It did not get “${notify.pairingToast.value.missed}”.`
+                : 'Wallpapers no longer reach it.'
+            }}
+          </p>
+        </div>
+        <button
+          type="button"
+          class="shrink-0 cursor-pointer rounded-full bg-accent px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+          @click="pairAgain"
+        >
+          Pair again
+        </button>
+      </div>
+    </Transition>
+
     <!-- Dynamic Island status / error toast -->
     <Transition
       enter-active-class="transition duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
@@ -301,6 +354,7 @@ function formatPin(pin: string) {
       <div
         v-if="
           notify.toastMessage.value &&
+          !notify.pairingToast.value &&
           !notify.syncToast.value &&
           !notify.pinToast.value &&
           !notify.progressToast.value &&

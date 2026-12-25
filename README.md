@@ -33,6 +33,7 @@
 Paired devices always settle on the newest wallpaper, wherever it was picked.
 
 - **Chains work.** If A is paired with B, and B with C, a wallpaper picked on A reaches C through B, and the other way round. A and C do not become paired. Pictures and videos that exist only on A travel along.
+- **A lost pairing shows.** If a device no longer accepts another one, it is marked "Needs pairing again" on the Devices page, and every wallpaper that does not get there is reported with a **Pair again** button. Removing a pairing tells the other device.
 - **Offline devices catch up.** Every running device compares wallpapers with its paired devices at launch and every two minutes. B keeps the files, so A may be gone by then. MFrame has to be running on a device for it to receive or pass on anything.
 - **Each device decides for itself.** With _Auto-apply synced wallpapers_ off, a device keeps its own wallpaper and still passes the new one on.
 - **Every screen gets its own shape.** A wallpaper travels with all shapes of the chosen motion and style, and each device takes the one that fits it. Choosing a shape by hand sends only that one.

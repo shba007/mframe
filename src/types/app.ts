@@ -79,7 +79,19 @@ export interface DiscoveredPeer {
   port: number
   paired: boolean
   online: boolean
+  /** It was paired but no longer accepts this device. Never together with `paired`. */
+  needsPairing?: boolean
   lastSeenMs: number
+}
+
+/** A device that has to be paired again. */
+export interface PairingLost {
+  deviceId: string
+  name: string
+  /** The wallpaper picked here that did not reach it. */
+  missed: string | null
+  /** The other device ended the pairing itself. */
+  removed: boolean
 }
 
 export interface AppSettings {

@@ -65,7 +65,7 @@ No page headers clutter the top of tabs; necessary context lives inside each scr
 - **Devices ([`DevicesView.vue`](src/views/DevicesView.vue) + [`QrPairPanel.vue`](src/components/QrPairPanel.vue)):**
   - Top 4-cell hairline status strip: `LAN ADDRESS`, `PAIRED`, `ONLINE`, `Sync now`.
   - **QR Pairing (primary):** `Show QR` / `Scan QR` segmented switcher. `Show QR` renders a crisp SVG QR (`uqr`, no `v-html`) on pure white (`#fff`) encoding `mframe://pair?...`, auto-refreshes every `30 s` with condensed countdown, `Copy link`, `New secret`, and a footer **`OTP Fallback · Show 6-digit code`** button. `Scan QR` supports live camera (`getUserMedia` + `jsQR`), **`Scan QR image`** upload, and pasting an `mframe://pair?...` URI.
-  - **LAN Devices (OTP fallback):** Hairline-divided rows for auto-discovered and paired peers (online dot, platform tag, `host:port`, `Pair` / `Unpair`, expandable 6-digit OTP row), plus **`Other (IP + 6-digit OTP)`** for manual fallback.
+  - **LAN Devices (OTP fallback):** Hairline-divided rows for auto-discovered and paired peers (online dot, platform tag, `host:port`, `Pair` / `Unpair`, or a red dot with "Needs pairing again", `Remove` and `Pair again` when the device refused the pairing; expandable 6-digit OTP row), plus **`Other (IP + 6-digit OTP)`** for manual fallback.
 - **Settings ([`SettingsView.vue`](src/views/SettingsView.vue)):**
   - Top 4-cell hairline status strip: `PLATFORM`, `SYNC PORT`, `REGISTRIES`, `AUTO-APPLY`.
   - **Preferences** (auto-saved, no Save button): `Appearance` (`ThemeToggle` cycling `system` / `light` / `dark`), `Device name`, `Auto-apply synced wallpapers` (circular checkbox), `Default target for incoming syncs`.
@@ -75,7 +75,7 @@ No page headers clutter the top of tabs; necessary context lives inside each scr
 
 - **Checkboxes:** Circular (`1.25 rem`, `2 px` border) with a centered dot (`scale(0) → scale(1)` in `accent`). Styled globally in `src/style.css`.
 - **Buttons:** Primary = solid `accent`, `rounded-[8px]`, white semibold; secondary = `1 px` `line` border turning `accent` on hover; destructive = danger outline filling solid `#e5484d` on hover.
-- **Dynamic Island toasts ([`App.vue`](src/App.vue)):** Top-center dark pill (`#0b0b0f`, `1 px` `#20202a` border) driven by `useAppNotification()`. Handles background wallpaper sync progress (circular `accent` ring, hidden on Preview where progress fills the button instead), auto-update ready (`Later` / `Apply`), incoming synced wallpaper alert, 30s TOTP pairing code (tap to copy), and status/error messages.
+- **Dynamic Island toasts ([`App.vue`](src/App.vue)):** Top-center dark pill (`#0b0b0f`, `1 px` `#20202a` border) driven by `useAppNotification()`. Handles background wallpaper sync progress (circular `accent` ring, hidden on Preview where progress fills the button instead), auto-update ready (`Later` / `Apply`), incoming synced wallpaper alert, a device that needs pairing again (red border, names the wallpaper it missed, `Pair again`), 30s TOTP pairing code (tap to copy), and status/error messages.
 
 ## Peer sync
 

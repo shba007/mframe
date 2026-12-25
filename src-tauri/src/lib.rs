@@ -156,11 +156,15 @@ async fn apply_wallpaper(
 
     let active = rt.pick(item, target.clone(), sync_to_peers).await;
 
+    let reached = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     if sync_to_peers {
+        let reached = reached.clone();
         let rt_broadcast = rt.inner().clone();
         let active_broadcast = active.clone();
         tauri::async_runtime::spawn(async move {
-            rt_broadcast.broadcast_wallpaper(active_broadcast).await;
+            rt_broadcast
+                .broadcast_wallpaper(active_broadcast, &reached)
+                .await;
         });
     }
 
@@ -201,8 +205,10 @@ async fn apply_wallpaper(
         WallpaperProgress {
             id: Some(item_id),
             title,
-            stage: if active.apply_at_ms.is_some() {
+            stage: if reached.load(std::sync::atomic::Ordering::Relaxed) > 0 {
                 "Applied & synced".to_string()
+            } else if active.apply_at_ms.is_some() {
+                "Applied · no device reached yet".to_string()
             } else if sync_to_peers {
                 "Wallpaper updated · no paired devices".to_string()
             } else {
@@ -278,6 +284,7 @@ async fn pair_device(
             port,
             token,
             paired_at_ms: now_ms(),
+            refused: false,
         });
     }
     rt.persist().await;
@@ -291,12 +298,7 @@ async fn unpair_device(
     rt: State<'_, AppRuntime>,
     device_id: String,
 ) -> Result<AppSnapshot, String> {
-    {
-        let mut guard = rt.inner.write().await;
-        guard.paired_peers.retain(|p| p.device_id != device_id);
-    }
-    rt.persist().await;
-    rt.emit_snapshot().await;
+    rt.unpair(&device_id).await;
     Ok(rt.snapshot().await)
 }
 
@@ -473,8 +475,11 @@ pub fn run() {
                 inner,
                 files,
                 failed_sync: Default::default(),
+                save_lock: Default::default(),
                 #[cfg(test)]
                 shown: Default::default(),
+                #[cfg(test)]
+                lost: Default::default(),
                 http_client,
                 state_file,
                 cache_dir,
