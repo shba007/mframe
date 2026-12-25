@@ -6,9 +6,8 @@ Makes a wide and a tall version of every wallpaper. The whole original stays in 
 unchanged; the image model only adds what is missing around it.
 
   --registry <name|path>   store/<name>.json, else public/store/<name>.json, or a JSON path
-                           (default: curated)
+                           (default: nature)
   --bulk                   Every registry in store/. NSFW and live wallpapers are left alone
-  --nsfw                   Also process NSFW items (skipped by default)
   --id <id>[,<id>]         Only these wallpapers
   --overwrite              Make versions again even if they are up to date
   --only <shape>           With --overwrite: redo only the landscape or the portrait version
@@ -33,11 +32,10 @@ function parseSize(text, option) {
 
 export function parseArgs(argv, env = process.env) {
   const opts = {
-    registry: 'curated',
+    registry: 'nature',
     ids: /** @type {string[]} */ ([]),
     bulk: false,
     overwrite: false,
-    nsfw: false,
     only: /** @type {string | undefined} */ (undefined),
     dryRun: false,
     downloadOnly: false,
@@ -76,7 +74,6 @@ export function parseArgs(argv, env = process.env) {
     } else if (option === '--id') opts.ids.push(...value().split(',').filter(Boolean))
     else if (option === '--bulk') opts.bulk = true
     else if (option === '--overwrite') opts.overwrite = true
-    else if (option === '--nsfw') opts.nsfw = true
     else if (option === '--only') opts.only = value()
     else if (option === '--dry-run') opts.dryRun = true
     else if (option === '--download-only') opts.downloadOnly = true

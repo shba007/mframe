@@ -1,7 +1,7 @@
 /** Finds ffmpeg: FFMPEG wins, then a copy unpacked into tools/bin, then PATH. */
 import fs from 'node:fs'
 import path from 'node:path'
-import { ROOT } from './registry.mjs'
+import { ROOT } from './store.mjs'
 
 const BUNDLED = path.join(ROOT, 'tools', 'bin', 'ffmpeg.exe')
 export const FFMPEG =

@@ -4,24 +4,33 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import {
+  findVariation,
+  isClosed,
+  isCollection,
+  originalOf,
+  saveVariations,
+  toVariation,
+} from '../lib/collections.mjs'
 import { mergeLocalCopy } from '../lib/registry.mjs'
+import { originalFile as originalIn, outpaintState, versionFile } from '../lib/store.mjs'
 import { compose } from './composite.mjs'
 import { FatalError, MODEL, paintCanvas } from '../lib/image-server.mjs'
 import { BARS, buildPrompt, drawCanvas, planLayout, sceneFor } from './plan.mjs'
 import { decodeImage, encodePng, resizeImage } from '../lib/raster.mjs'
-import { loadSource } from './source.mjs'
+import { loadPicture } from '../lib/source.mjs'
 import { readJson, sha256, writeAtomic, writeJson } from '../lib/files.mjs'
 import { checkPainted, checkResult } from './verify.mjs'
 
 // Raise this when the output changes, so that older results are made again.
-export const VERSION = 2
+const VERSION = 2
 
-const NSFW = /nsfw|nud(e|ity)|erotic|explicit/i
+/** The shapes this tool makes, in a collection's own words. */
+const VIEWS = { landscape: '16:9', portrait: '9:20' }
 
 /** Why an item is left alone, or null. */
-export function skipReason(item, labels) {
-  const all = [...labels, item.id, item.title, item.category, ...(item.tags ?? [])]
-  if (all.some((label) => NSFW.test(String(label ?? '')))) return 'NSFW'
+function skipReason(item, labels) {
+  if (isClosed(...labels, item.id, item.title, item.category, item.tags)) return 'NSFW'
   return item.video ? 'live wallpaper' : null
 }
 
@@ -37,6 +46,15 @@ export function validateRegistry(registry, file) {
     seen.add(id)
   }
   return registry
+}
+
+/** An item of the second format, as the stages below see it. */
+function view(item) {
+  const own = originalOf(item)
+  const url = (aspect) => findVariation(item, 'static', 'real', aspect)?.url
+  if (!own) return { ...item, video: 'its versions are all made by other tools' }
+  const variants = { landscape: url(VIEWS.landscape), portrait: url(VIEWS.portrait) }
+  return { ...item, url: own.url, variants }
 }
 
 /** Paints one screen shape, trying again when a result does not pass its checks. */
@@ -65,7 +83,7 @@ export async function outpaint(
       }
       problem = problems.join(', ')
     } catch (err) {
-      if (err instanceof FatalError) throw err
+      if (err instanceof FatalError || err.refused) throw err
       problem = err.message
       await new Promise((resolve) => setTimeout(resolve, waitMs * attempt))
     }
@@ -84,7 +102,10 @@ export async function processRegistry(
   const source = validateRegistry(readJson(file), file)
   const registry = validateRegistry(mergeLocalCopy(source, file, outFile), outFile)
   const savedIds = new Set(fs.existsSync(outFile) ? readJson(outFile).items.map((i) => i.id) : [])
-  const manifestFile = path.join(assetDir, '.outpaint.json')
+  // Collections have a folder per wallpaper; files of the first format stay where they were.
+  const second = isCollection(registry)
+  const store = path.dirname(assetDir)
+  const manifestFile = second ? outpaintState(name, store) : path.join(assetDir, '.outpaint.json')
   const manifest = readJson(manifestFile, {})
   const result = { made: 0, ready: 0, skipped: 0, failed: [], found: [] }
   const paint = opts.paint ?? ((job) => paintCanvas(opts, job))
@@ -98,24 +119,25 @@ export async function processRegistry(
     writeJson(outFile, latest)
   }
 
-  const known = opts.ids.length
-    ? registry.items.filter((i) => opts.ids.includes(i.id))
-    : registry.items
+  const items = second ? registry.items.map(view) : registry.items
+  const known = opts.ids.length ? items.filter((i) => opts.ids.includes(i.id)) : items
   for (const item of known) {
     result.found.push(item.id)
     const skip = skipReason(item, [name, registry.name])
-    if (skip && !(skip === 'NSFW' && opts.nsfw)) {
+    if (skip) {
       result.skipped++
       continue
     }
     try {
       log(`[${name}] ${item.id}`)
-      const bytes = await loadSource(item.url, assetDir)
+      const bytes = await loadPicture(item.url, assetDir)
       const original = decodeImage(bytes)
       const hash = sha256(bytes)
       const remote = /^https?:/i.test(item.url) || item.url.startsWith('/store/')
       const originalFile = remote
-        ? path.join(assetDir, `${item.id}-original.${original.format}`)
+        ? second
+          ? originalIn(name, item.id, original.format, store)
+          : path.join(assetDir, `${item.id}-original.${original.format}`)
         : path.resolve(assetDir, item.url)
       if (remote && !opts.dryRun) writeAtomic(originalFile, bytes)
 
@@ -129,12 +151,17 @@ export async function processRegistry(
           continue
         }
         const scene = sceneFor(item, shape)
-        const target = path.join(assetDir, `${item.id}-${shape}-outpaint.png`)
+        const kind = { motion: 'static', style: 'real', aspect: VIEWS[shape] }
+        const target = second
+          ? versionFile(name, item.id, kind, 'png', store)
+          : path.join(assetDir, `${item.id}-${shape}-outpaint.png`)
+        const label = path.relative(assetDir, target).replaceAll('\\', '/')
         const key = [VERSION, MODEL, hash, plan.target.width, plan.target.height, scene].join('|')
         variants[shape] = target
         if (
           !(opts.overwrite && (opts.only ?? shape) === shape) &&
-          manifest[path.basename(target)] === key &&
+          // A version that `tools/variations.mjs` made has no entry, and is left as it is.
+          (manifest[label] === key || (second && !manifest[label])) &&
           fs.existsSync(target)
         ) {
           log(`  ${shape}: ready`)
@@ -151,9 +178,9 @@ export async function processRegistry(
         const started = Date.now()
         const png = await outpaint(original, plan, { ...opts, scene, paint, log })
         // Saved at once, so an interrupted run does not have to make it again.
-        backup.move(name, target)
+        backup.move(path.join(name, path.dirname(label)), target)
         writeAtomic(target, png)
-        manifest[path.basename(target)] = key
+        manifest[label] = key
         writeJson(manifestFile, manifest)
         fresh[shape] = true
         result.made++
@@ -161,7 +188,26 @@ export async function processRegistry(
       }
       if (opts.dryRun) continue
 
-      const before = Object.values(item.variants ?? {}).map((v) => path.resolve(assetDir, v))
+      if (second) {
+        backup.copyOnce(outFile)
+        if (!fs.existsSync(outFile)) writeJson(outFile, registry)
+        const { variants: _, url: __, ...base } = item
+        const versions = Object.entries(variants)
+          .filter(([, file]) => file !== originalFile)
+          .map(([shape, file]) => ({
+            ...toVariation('static', 'real', opts.targets[shape], file, { origin: 'outpaint' }),
+            aspect: VIEWS[shape],
+          }))
+        const own = toVariation('static', 'real', original, originalFile, { origin: 'original' })
+        const isPoster = originalOf(item).origin === 'poster'
+        saveVariations(outFile, item.id, isPoster ? versions : [own, ...versions], base)
+        if (Object.keys(fresh).length === 0) result.ready++
+        continue
+      }
+
+      const before = Object.values(item.variants ?? {})
+        .filter(Boolean)
+        .map((v) => path.resolve(assetDir, v))
       save((latest) => {
         let entry = latest.items.find((i) => i.id === item.id)
         if (!entry) {

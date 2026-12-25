@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { FatalError, MODEL, paintCanvas, requireModel } from '../../lib/image-server.mjs'
 import { processRegistry, validateRegistry } from '../pipeline.mjs'
 import { decodeImage, encodePng } from '../../lib/raster.mjs'
-import { loadSource } from '../source.mjs'
+import { loadPicture } from '../../lib/source.mjs'
 import { createBackup, lockStore, readJson, writeJson } from '../../lib/files.mjs'
 import { fakeModel, hasFfmpeg, scene, tempDir } from './helpers.mjs'
 
@@ -50,7 +50,10 @@ const options = (more = {}) => ({
 })
 
 const run = (registry, opts) => processRegistry(registry, opts, createBackup(dir), quiet)
-const backups = () => fs.readdirSync(dir).filter((f) => f.startsWith('_removed-'))
+const backups = () => {
+  const place = path.join(dir, '_backups')
+  return fs.existsSync(place) ? fs.readdirSync(place).map((f) => path.join('_backups', f)) : []
+}
 
 // Each case starts ffmpeg many times, which is slow while the model is running.
 describe.skipIf(!hasFfmpeg)('processRegistry', { timeout: 30_000 }, () => {
@@ -161,6 +164,35 @@ describe.skipIf(!hasFfmpeg)('processRegistry', { timeout: 30_000 }, () => {
     expect(fs.readdirSync(registry.assetDir).toSorted()).toEqual(['old.png', 'photo.png'])
   })
 
+  it('adds both shapes to a wallpaper of a collection and keeps its other versions', async () => {
+    const own = { motion: 'static', style: 'real', aspect: '3:2', width: 480, height: 320 }
+    const pixel = { ...own, style: 'pixel', url: 'p.png' }
+    const first = { ...own, url: 'photo.png', origin: 'original' }
+    writeJson(registry.file, {
+      version: '2',
+      items: [{ id: 'photo', title: 'Photo', author: 'A', variations: [first, pixel] }],
+    })
+    expect(await run(registry, options())).toMatchObject({ made: 2, failed: [] })
+    const saved = entry()
+    expect(Object.keys(saved)).toEqual(['id', 'title', 'author', 'variations'])
+    expect(saved.variations.map((v) => `${v.style} ${v.aspect} ${v.origin}`)).toEqual([
+      'pixel 3:2 undefined',
+      'real 3:2 original',
+      'real 16:9 outpaint',
+      'real 9:20 outpaint',
+    ])
+    const folder = path.join(registry.assetDir, 'photo')
+    expect(saved.variations[2].url).toBe(path.join(folder, 'static-real-16x9.png'))
+    expect(saved.variations[3].url).toBe(path.join(folder, 'static-real-9x20.png'))
+    const state = readJson(path.join(dir, '_work', 'outpaint', 'demo.json'))
+    // Without its entry, a version counts as made by another tool.
+    writeJson(path.join(dir, '_work', 'outpaint', 'demo.json'), {})
+    expect(await run(registry, options())).toMatchObject({ made: 0, ready: 1 })
+    writeJson(path.join(dir, '_work', 'outpaint', 'demo.json'), state)
+    expect(Object.keys(state)).toEqual(['photo/static-real-16x9.png', 'photo/static-real-9x20.png'])
+    expect(await run(registry, options())).toMatchObject({ made: 0, ready: 1 })
+  })
+
   it('never sends NSFW or live wallpapers to the model', async () => {
     const items = [
       { id: 'a', url: 'photo.png', category: 'NSFW' },
@@ -223,11 +255,11 @@ describe('registries and files', () => {
       const more = (err) => !err && !res.destroyed && res.write(chunk, more)
       return more()
     })
-    await expect(loadSource(`${base}/page`, dir)).rejects.toThrow(/not a PNG/)
-    await expect(loadSource(`${base}/gone`, dir)).rejects.toThrow(/404/)
-    await expect(loadSource(`${base}/huge`, dir)).rejects.toThrow(/over 50 MB/)
-    await expect(loadSource('missing.png', dir)).rejects.toThrow(/ENOENT/)
-    await expect(loadSource('', dir)).rejects.toThrow(/no url/)
+    await expect(loadPicture(`${base}/page`, dir)).rejects.toThrow(/not a PNG/)
+    await expect(loadPicture(`${base}/gone`, dir)).rejects.toThrow(/404/)
+    await expect(loadPicture(`${base}/huge`, dir)).rejects.toThrow(/over 50 MB/)
+    await expect(loadPicture('missing.png', dir)).rejects.toThrow(/ENOENT/)
+    await expect(loadPicture('', dir)).rejects.toThrow(/no url/)
   })
 })
 
@@ -252,9 +284,11 @@ describe('image server', () => {
   it('tells errors worth another try from those that are not', async () => {
     let status = 503
     const apiBase = await serve((req, res) => send(res, status, { error: 'no' }))
-    const call = () => paintCanvas({ apiBase, timeoutMs: 5000 }, job).catch((err) => err)
-    expect(await call()).not.toBeInstanceOf(FatalError)
+    const call = () => paintCanvas({ apiBase, timeoutMs: 5000, waitMs: 1 }, job).catch((err) => err)
+    expect((await call()).message).toMatch(/503/)
     status = 400
+    expect(await call()).toMatchObject({ refused: true })
+    status = 403
     expect(await call()).toBeInstanceOf(FatalError)
     status = 200
     expect((await call()).message).toMatch(/no picture/)

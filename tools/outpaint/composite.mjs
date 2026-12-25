@@ -68,7 +68,7 @@ function likeness(a, b, scale, dx, dy) {
 }
 
 /** Finds the small shift and zoom that puts the model's copy of the original on the original. */
-export function alignTo(original, painted, box) {
+function alignTo(original, painted, box) {
   const step = 4
   const a = edgeMap(original, { x: 0, y: 0, width: box.width, height: box.height }, step)
   const b = edgeMap(painted, box, step)
@@ -199,7 +199,7 @@ function warp(painted, plan, move) {
  * row of [r, g, b, constant] per channel. Channels are mixed because the model often makes
  * colours greyer, which no brightness change can undo.
  */
-export function fitColours(original, placed, box) {
+function fitColours(original, placed, box) {
   const sums = Array.from({ length: 4 }, () => [0, 0, 0, 0, 0, 0, 0])
   let n = 0
   for (let y = 0; y < box.height; y += 3)

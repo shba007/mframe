@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 
-export const MAX_PIXELS = 100_000_000
+const MAX_PIXELS = 100_000_000
 const MIN_SIDE = 64
 const MAX_BUFFER = 1024 * 1024 * 1024
 
@@ -153,5 +153,11 @@ export function resizeImage(image, width, height) {
 
 export function encodePng(image) {
   const out = ['-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-pix_fmt', 'rgb24', '-']
+  return run('ffmpeg', [...rawInput(image), ...out], image.data)
+}
+
+/** A small file of high quality, for photos whose exact pixels are kept elsewhere. */
+export function encodeJpeg(image) {
+  const out = '-frames:v 1 -f image2pipe -c:v mjpeg -q:v 2 -pix_fmt yuvj444p -'.split(' ')
   return run('ffmpeg', [...rawInput(image), ...out], image.data)
 }

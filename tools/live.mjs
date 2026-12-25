@@ -2,12 +2,12 @@
 /**
  * MFrame Live Wallpaper Pipeline
  *
- * The moving counterpart of `outpaint.mjs`: reads a live registry, optimizes each
- * item's clip into `store/<name>/` and saves `store/<name>-local.json`.
+ * Optimizes the source clip of every item that has one, and saves it as the item's live
+ * version, with its first picture as the still one.
  *
- * Every item needs a real `video` (path or URL). It is trimmed, its end is faded into
- * its start so it repeats without a jump, and it is saved as a small, silent H.264 loop.
- * Stills are taken from the loop per orientation, for wherever the video is not playing.
+ * An item needs a `clip` with the `url` (path or address) of a real video. It is trimmed, its
+ * end is faded into its start so it repeats without a jump, and it is saved as a small, silent
+ * H.264 loop.
  *
  * Usage:
  *   bun tools/live.mjs
@@ -19,7 +19,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { FFMPEG } from './lib/ffmpeg.mjs'
-import { loadSourceBytes, resolveRegistryFile } from './lib/registry.mjs'
+import { listCollections, saveVariations, toVariation } from './lib/collections.mjs'
+import { lockStore, readJson, writeAtomic } from './lib/files.mjs'
+import { loadBytes } from './lib/source.mjs'
+import { LOCAL_STORE_DIR, itemDir, versionFile } from './lib/store.mjs'
 
 const WIDTH = 1920
 const HEIGHT = 1080
@@ -30,23 +33,23 @@ const MAX_VIDEO_BYTES = 200 * 1024 * 1024
 
 function parseArgs(argv) {
   const opts = {
-    registry: 'live',
+    collection: /** @type {string | undefined} */ (undefined),
     id: /** @type {string | null} */ (null),
     overwrite: false,
     dryRun: false,
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
-    if (a === '--registry' && argv[i + 1]) opts.registry = argv[++i]
+    if (a === '--collection' && argv[i + 1]) opts.collection = argv[++i]
     else if (a === '--id' && argv[i + 1]) opts.id = argv[++i]
     else if (a === '--overwrite') opts.overwrite = true
     else if (a === '--dry-run') opts.dryRun = true
-    else if (a === '--help' || a === '-h') {
+    else if (a !== '--help' && a !== '-h') throw new Error(`Unknown option: ${a}. See --help.`)
+    else {
       console.log(`MFrame Live Wallpaper Pipeline
 
 Options:
-  --registry <name|path>  store/<name>.json, else public/store/<name>.json, or a JSON path
-                          (default: live)
+  --collection <name>     Only this one (default: every collection in store/ except NSFW)
   --id <wallpaper-id>     Only process a single item by id
   --overwrite             Encode loops again even if they already exist
   --dry-run               Print planned actions without network or file changes
@@ -108,58 +111,53 @@ const ENCODE = [
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
-  const { name, file, outFile, assetDir } = resolveRegistryFile(opts.registry)
-  if (!fs.existsSync(file)) throw new Error(`Registry file not found: ${file}`)
-  // Resizing and fading would blur its pixels and break its exact loop.
-  if (name === 'pixel') throw new Error('Pixel art is made by tools/pixel.mjs, not by this tool.')
+  const targets = listCollections(opts.collection).flatMap(({ file, name }) =>
+    readJson(file)
+      .items.filter((i) => i.clip && (!opts.id || i.id === opts.id))
+      .map((item) => ({ item, file, name })),
+  )
+  if (targets.length === 0) return console.log('No wallpaper with a clip was found.')
+  const unlock = opts.dryRun ? () => {} : lockStore(LOCAL_STORE_DIR)
 
-  const source = JSON.parse(fs.readFileSync(file, 'utf8'))
-  if (!Array.isArray(source.items)) throw new Error(`Registry JSON missing "items" array: ${file}`)
-  const targets = opts.id ? source.items.filter((i) => i.id === opts.id) : source.items
-  if (targets.length === 0) {
-    console.log(`No matching items found for registry "${name}".`)
-    return
-  }
-  if (!opts.dryRun) fs.mkdirSync(assetDir, { recursive: true })
-
-  const pathsOf = (item) => ({
-    loop: path.join(assetDir, `${item.id}-loop.mp4`),
-    wide: path.join(assetDir, `${item.id}-poster.jpg`),
-    tall: path.join(assetDir, `${item.id}-portrait.jpg`),
+  const kind = { style: 'real', aspect: '16:9' }
+  const pathsOf = (name, id) => ({
+    assetDir: itemDir(name, id),
+    loop: versionFile(name, id, { ...kind, motion: 'live' }, 'mp4'),
+    wide: versionFile(name, id, { ...kind, motion: 'static' }, 'jpg'),
   })
 
   let failed = 0
-  for (const item of targets) {
+  for (const { item, file, name } of targets) {
     console.log(`\n[${name}] ${item.id} — "${item.title}"`)
-    const { loop, wide, tall } = pathsOf(item)
-    // `video` is replaced by the loop in the output, so the source is kept aside.
-    const clip = item.sourceVideo ?? item.video
+    const { assetDir, loop, wide } = pathsOf(name, item.id)
+    const { url: clip, start = 0, seconds, crossfade: fade = DEFAULT_CROSSFADE, focus } = item.clip
     if (opts.dryRun) {
       console.log(`  would optimize ${clip ?? '(no video, fails)'} into ${loop}`)
       continue
     }
 
     try {
-      if (!clip) throw new Error('no "video"; a live wallpaper needs a real clip')
+      if (!clip) throw new Error('the clip has no "url"')
 
       if (opts.overwrite || !fs.existsSync(loop)) {
         // Kept, so encoding again with other settings does not download it again.
-        const clipPath = path.join(assetDir, `${item.id}-source.mp4`)
+        fs.mkdirSync(assetDir, { recursive: true })
+        const clipPath = path.join(assetDir, 'source.mp4')
         if (!fs.existsSync(clipPath)) {
-          const bytes = await loadSourceBytes(clip, assetDir)
-          fs.writeFileSync(`${clipPath}.part`, bytes)
-          fs.renameSync(`${clipPath}.part`, clipPath)
+          const bytes = await loadBytes(clip, assetDir, {
+            limit: MAX_VIDEO_BYTES * 2,
+            timeoutMs: 300_000,
+          })
+          writeAtomic(clipPath, bytes)
         }
-        const start = item.start ?? 0
         const available = clipSeconds(clipPath) - start
-        const length = Math.min(item.seconds ?? available, available)
-        const fade = item.crossfade ?? DEFAULT_CROSSFADE
+        const length = Math.min(seconds ?? available, available)
         if (length <= fade * 2) throw new Error('clip is too short for its crossfade')
 
         // Encode beside the target, so an interrupted run is not mistaken for a result.
-        const partPath = path.join(assetDir, `${item.id}-loop.part.mp4`)
+        const partPath = `${loop}.part.mp4`
         const input = ['-ss', String(start), '-t', String(length), '-i', clipPath]
-        const filters = ['-filter_complex', loopFilter(length, fade, item.focus), '-map', '[out]']
+        const filters = ['-filter_complex', loopFilter(length, fade, focus), '-map', '[out]']
         ffmpeg([...input, ...filters, ...ENCODE, partPath])
         if (fs.statSync(partPath).size > MAX_VIDEO_BYTES) {
           fs.rmSync(partPath)
@@ -170,16 +168,10 @@ async function main() {
 
       // The poster is the loop's first frame, so starting the video does not jump.
       ffmpeg(['-i', loop, '-frames:v', '1', '-q:v', '2', wide])
-      ffmpeg([
-        '-i',
-        loop,
-        '-vf',
-        cover(1080, 1920, item.focus),
-        '-frames:v',
-        '1',
-        '-q:v',
-        '2',
-        tall,
+      const size = { width: WIDTH, height: HEIGHT }
+      saveVariations(file, item.id, [
+        toVariation('live', 'real', size, wide, { video: loop, origin: 'original' }),
+        toVariation('static', 'real', size, wide, { origin: 'poster' }),
       ])
       const megabytes = (fs.statSync(loop).size / 1024 / 1024).toFixed(1)
       console.log(`  loop: ${loop} (${megabytes} MB)`)
@@ -189,28 +181,7 @@ async function main() {
     }
   }
 
-  // Items without a loop yet stay out, so everything in the output really moves.
-  const items = source.items
-    .filter((item) => Object.values(pathsOf(item)).every((file) => fs.existsSync(file)))
-    .map((item) => {
-      const { loop, wide, tall } = pathsOf(item)
-      return {
-        ...item,
-        sourceVideo: item.sourceVideo ?? item.video,
-        url: wide,
-        video: loop,
-        variants: { landscape: wide, portrait: tall },
-        orientation: 'universal',
-        dimensions: `${WIDTH}×${HEIGHT}`,
-        resolution: '1080p',
-      }
-    })
-  if (!opts.dryRun && items.length > 0) {
-    const out = { ...source, items, updatedAt: new Date().toISOString() }
-    fs.mkdirSync(path.dirname(outFile), { recursive: true })
-    fs.writeFileSync(outFile, JSON.stringify(out, null, 2) + '\n', 'utf8')
-    console.log(`\nUpdated registry: ${outFile}`)
-  }
+  unlock()
   if (failed) throw new Error(`${failed} item(s) failed`)
 }
 

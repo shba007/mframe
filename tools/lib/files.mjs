@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { backupDir } from './store.mjs'
 
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
@@ -42,17 +43,37 @@ export function lockStore(dir) {
   if (fs.existsSync(file)) {
     const pid = Number(fs.readFileSync(file, 'utf8'))
     if (pid > 0 && pid !== process.pid && alive(pid))
-      throw new Error(`Another tool is working in the store (process ${pid}).`)
+      throw new Error(
+        `Another tool is working in the store (process ${pid}). Wait for it, or stop it.`,
+      )
     fs.rmSync(file, { force: true })
   }
+  fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, String(process.pid), { flag: 'wx' })
-  return () => fs.rmSync(file, { force: true })
+  const release = () => fs.rmSync(file, { force: true })
+  const stop = () => {
+    release()
+    process.exit(130)
+  }
+  process.once('SIGINT', stop)
+  return () => {
+    process.off('SIGINT', stop)
+    release()
+  }
+}
+
+/** Stops before a long run that would fill the disk. */
+export function requireSpace(dir, megabytes, stats = fs.statfsSync(dir)) {
+  const free = (Number(stats.bavail) * Number(stats.bsize)) / 1024 / 1024
+  if (free < megabytes)
+    throw new Error(
+      `only ${Math.round(free)} MB are free on the disk, and this needs about ${megabytes} MB`,
+    )
 }
 
 /** Moves replaced files into one dated folder per run, made when it is first needed. */
-export function createBackup(storeDir, stamp = new Date()) {
-  const name = stamp.toISOString().slice(0, 19).replace(/[T:]/g, '-')
-  const dir = path.join(storeDir, `_removed-${name}-outpaints`)
+export function createBackup(storeDir, stamp = new Date(), what = 'outpaints') {
+  const dir = backupDir(what, stamp, storeDir)
   let used = false
   const place = (sub, file) => {
     used = true

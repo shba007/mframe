@@ -8,8 +8,8 @@ export const TARGETS = {
 
 // Below this share of the canvas the result would be more invention than original.
 const MIN_COVERAGE = 0.1
-// The model works in steps of 16 px.
-const STEP = 16
+// The image server answers in steps of 32 px.
+const STEP = 32
 
 /**
  * Scales the original uniformly until it touches two opposite edges of the target, and

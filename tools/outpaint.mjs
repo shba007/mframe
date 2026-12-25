@@ -3,12 +3,13 @@
  * MFrame Outpaint Pipeline. The stages live in `tools/outpaint/`; see `--help`.
  * RUNE_API_KEY comes from the environment or `.env` and is never printed.
  *
- *   bun tools/outpaint.mjs --registry curated
+ *   bun tools/outpaint.mjs --registry nature
  *   bun tools/outpaint.mjs --bulk --dry-run
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { LOCAL_STORE_DIR, resolveRegistryFile } from './lib/registry.mjs'
+import { resolveRegistryFile } from './lib/registry.mjs'
+import { LOCAL_STORE_DIR } from './lib/store.mjs'
 import { HELP, parseArgs } from './outpaint/args.mjs'
 import { requireModel } from './lib/image-server.mjs'
 import { processRegistry } from './outpaint/pipeline.mjs'
@@ -31,10 +32,6 @@ async function main() {
   const offline = opts.dryRun || opts.downloadOnly
   if (!offline) await requireModel(opts)
   const unlock = opts.dryRun ? () => {} : lockStore(LOCAL_STORE_DIR)
-  process.once('SIGINT', () => {
-    unlock()
-    process.exit(130)
-  })
   const backup = createBackup(LOCAL_STORE_DIR)
   const total = { made: 0, ready: 0, skipped: 0, failed: [] }
   const missing = new Set(opts.ids)

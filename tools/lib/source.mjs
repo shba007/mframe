@@ -1,15 +1,17 @@
-/** Loads originals from the web or disk, with limits. */
+/** Loads pictures and clips from the web or disk, with limits. */
 import fs from 'node:fs'
 import path from 'node:path'
-import { ROOT } from '../lib/registry.mjs'
-import { sniffFormat } from '../lib/raster.mjs'
+import { sniffFormat } from './raster.mjs'
+import { ROOT } from './store.mjs'
 
 // The app refuses larger pictures too.
-export const MAX_BYTES = 50 * 1024 * 1024
+const MAX_PICTURE = 50 * 1024 * 1024
 
-async function download(url, timeoutMs) {
+const tooLarge = (limit) => `the original is over ${limit / 1024 / 1024} MB`
+
+async function download(url, timeoutMs, limit) {
   const resp = await fetch(url, {
-    headers: { 'User-Agent': 'MFrame-Outpaint/2.0' },
+    headers: { 'User-Agent': 'MFrame-Tools/3.0' },
     signal: AbortSignal.timeout(timeoutMs),
   })
   if (!resp.ok) {
@@ -22,8 +24,7 @@ async function download(url, timeoutMs) {
   let size = 0
   for await (const chunk of resp.body) {
     size += chunk.length
-    if (size > MAX_BYTES)
-      throw Object.assign(new Error('the original is over 50 MB'), { permanent: true })
+    if (size > limit) throw Object.assign(new Error(tooLarge(limit)), { permanent: true })
     chunks.push(chunk)
   }
   const expected = Number(resp.headers.get('content-length'))
@@ -32,13 +33,17 @@ async function download(url, timeoutMs) {
   return Buffer.concat(chunks)
 }
 
-export async function loadSource(source, assetDir, { timeoutMs = 60_000, waitMs = 1000 } = {}) {
+export async function loadBytes(
+  source,
+  assetDir,
+  { limit = MAX_PICTURE, timeoutMs = 60_000, waitMs = 1000 } = {},
+) {
   if (typeof source !== 'string' || !source.trim()) throw new Error('the item has no url')
   let bytes
   if (/^https?:\/\//i.test(source)) {
     for (let attempt = 1; !bytes; attempt++) {
       try {
-        bytes = await download(source, timeoutMs)
+        bytes = await download(source, timeoutMs, limit)
       } catch (err) {
         if (err.permanent || attempt === 3) throw err
         await new Promise((resolve) => setTimeout(resolve, waitMs * attempt))
@@ -48,9 +53,15 @@ export async function loadSource(source, assetDir, { timeoutMs = 60_000, waitMs 
     const file = source.startsWith('/store/')
       ? path.join(ROOT, 'public', source)
       : path.resolve(assetDir, source)
-    if (fs.statSync(file).size > MAX_BYTES) throw new Error('the original is over 50 MB')
+    if (fs.statSync(file).size > limit) throw new Error(tooLarge(limit))
     bytes = fs.readFileSync(file)
   }
+  return bytes
+}
+
+/** The same for a picture, which is checked by what is in it. */
+export async function loadPicture(source, assetDir, options) {
+  const bytes = await loadBytes(source, assetDir, options)
   if (!sniffFormat(bytes)) throw new Error('the original is not a PNG, JPEG, WebP or AVIF image')
   return bytes
 }
