@@ -65,11 +65,13 @@ export function canopy(scene, settings) {
   // Lower clusters hang in front, so their lit tops stand against the shade above them.
   list.sort((a, b) => a.y - b.y)
 
+  const start = list.map((c) => (scene.rest ? wind(c.x, c.y, -0.02 * c.own) : 0))
   return (frame, t) => {
     for (let i = 0; i < frame.length; i++) if (inside[i] || gap?.[i]) frame[i] = backing[i]
-    for (const c of list) {
-      const gust = wind(c.x, c.y, t - 0.02 * c.own)
-      const own = Math.sin(TAU * (c.times * t + c.own)) * flutter
+    list.forEach((c, n) => {
+      const gust = wind(c.x, c.y, t - 0.02 * c.own) - start[n]
+      const own =
+        (Math.sin(TAU * (c.times * t + c.own)) - (scene.rest ? Math.sin(TAU * c.own) : 0)) * flutter
       const dx = Math.round(amount * c.give * gust + own)
       const dy = Math.round(amount * 0.35 * c.give * Math.max(0, gust) + own * 0.5)
       for (const p of c.pixels) {
@@ -78,7 +80,7 @@ export function canopy(scene, settings) {
         // A gust turns some leaves over, and they catch the light.
         frame[y * w + x] = gust > 0.25 + p.own * 1.2 ? lighter[p.color] : p.color
       }
-    }
+    })
   }
 }
 

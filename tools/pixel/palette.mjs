@@ -29,7 +29,7 @@ export function toRgb([L, a, b]) {
 
 // A wrong hue is seen sooner than a slightly wrong lightness, so hue counts more.
 const HUE = 1.8
-export const distance = (p, q) =>
+const distance = (p, q) =>
   (p[0] - q[0]) ** 2 + HUE * HUE * ((p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2)
 
 export function parseHex(hex) {
@@ -86,9 +86,12 @@ export class Palette {
   }
 }
 
-/** Picks `count` colours for pictures of `{ data }` RGB pixels, dark to light. */
-export function buildPalette(images, count, seed = 1, keep = []) {
-  // Counting colours in coarse steps. The root gives small lit things a colour of their own.
+/**
+ * Picks `count` colours for pictures of `{ data }` RGB pixels, dark to light. `area` says how
+ * much the size of an area counts: 0.5 favours small lit things, 0.7 gives a sky more tones.
+ */
+export function buildPalette(images, count, seed = 1, keep = [], area = 0.5) {
+  // Counting colours in coarse steps.
   const seen = new Map()
   for (const { data } of images)
     for (let i = 0; i < data.length; i += 3) {
@@ -100,7 +103,7 @@ export function buildPalette(images, count, seed = 1, keep = []) {
     }
   const points = [...seen.values()].map(([r, g, b, n]) => ({
     lab: toLab(r / n, g / n, b / n),
-    weight: Math.sqrt(n),
+    weight: n ** area,
   }))
   const fixed = keep.map((hex) => toLab(...parseHex(hex)))
   const next = random(seed)

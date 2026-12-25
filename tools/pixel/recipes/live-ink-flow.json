@@ -1,0 +1,38 @@
+{
+  "id": "live-ink-flow",
+  "collection": "abstract",
+  "seed": 18,
+  "seconds": 8,
+  "fps": 12,
+  "layers": {
+    "ink": {
+      "polygon": [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [0, 1]
+      ]
+    }
+  },
+  "effects": [
+    {
+      "type": "swell",
+      "layer": "ink",
+      "amount": [9, 7],
+      "length": 260,
+      "towards": [1, 0.5],
+      "times": 1,
+      "uneven": 0.9
+    },
+    {
+      "type": "swell",
+      "name": "curl",
+      "layer": "ink",
+      "amount": [3, 3],
+      "length": 90,
+      "towards": [0.4, -1],
+      "times": 1,
+      "uneven": 0.9
+    }
+  ]
+}

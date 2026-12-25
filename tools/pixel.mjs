@@ -1,78 +1,121 @@
 #!/usr/bin/env node
 /**
- * MFrame Live Pixel Art. The stages live in `tools/pixel/`, one recipe per piece in
+ * MFrame Pixel Art. The stages live in `tools/pixel/`, one recipe per piece in
  * `tools/pixel/recipes/`. RUNE_API_KEY comes from the environment or `.env`.
  *
- *   bun tools/pixel.mjs farmhouse-dusk
+ *   bun tools/pixel.mjs scene farmhouse-dusk
+ *   bun tools/pixel.mjs still nature:neon-rain-alley
+ *   bun tools/pixel.mjs live nature:neon-rain-alley
  */
-import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { lockStore, readJson } from './lib/files.mjs'
-import { LOCAL_STORE_DIR, ROOT } from './lib/registry.mjs'
-import { choosePalette, loadPainting, makeShape, saveItem, toItem } from './pixel/pipeline.mjs'
-import { listRecipes, loadRecipe } from './pixel/recipe.mjs'
+import { isClosed, localCollection, saveVariations } from './lib/collections.mjs'
+import { SERVER_OPTIONS, serverFrom } from './lib/image-server.mjs'
+import { runJobs } from './lib/run.mjs'
+import { itemDir, pixelWorkDir } from './lib/store.mjs'
+import {
+  addPicture,
+  findJobs,
+  makeLive,
+  makeStills,
+  publish,
+  suggestRecipe,
+} from './pixel/convert.mjs'
+import { paintAround, paintMaster } from './pixel/paint.mjs'
+import { animatePiece, describe, drawPiece } from './pixel/pipeline.mjs'
+import { hasRecipe, isScene, listRecipes, loadRecipe } from './pixel/recipe.mjs'
+import { PAINTED } from './pixel/views.mjs'
 
-const HELP = `MFrame Live Pixel Art
+const HELP = `MFrame Pixel Art
 
-Makes a moving pixel art wallpaper from a recipe in tools/pixel/recipes/.
+  bun tools/pixel.mjs scene <recipe>...       A new moving scene, from its recipe
+  bun tools/pixel.mjs still <which>...        Pixel art of wallpapers that have a real picture
+  bun tools/pixel.mjs suggest <which>...      A first recipe for what could move in that pixel art
+  bun tools/pixel.mjs live <which>...         Sets that pixel art in motion, as its recipe says
+  bun tools/pixel.mjs add <picture>... --into <collection>
+                                              Adds your own picture
 
-  bun tools/pixel.mjs <recipe>...
+<which> is a wallpaper, such as nature:neon-rain-alley, or a whole collection, such as nature.
 
-  --all               Every recipe
-  --only <shape>      Only landscape or portrait; the registry is left alone
-  --draft             Look at it first: everything stays in store/pixel/.work/
+  --draft             Look first: everything stays in store/_work/pixel/<id>/draft/
+  --shape <16:9>      With "live --draft": only this shape, to see it sooner
   --api-base <url>    (default: http://127.0.0.1:8081/v1)
-  --timeout-ms <n>    Longest wait for the image server (default: 600000)
+  --timeout-ms <n>    Longest wait for one picture (default: 600000)
+
+People are never repainted and never move. NSFW is skipped.
 `
+
+/** A scene that is painted for its recipe. */
+async function makeScene(id, { draft, server }) {
+  const recipe = loadRecipe(id)
+  if (!isScene(recipe)) throw new Error('its recipe moves a wallpaper; use "live"')
+  const work = pixelWorkDir(id)
+  const context = { work, outDir: path.join(work, 'draft'), server, log: console.log }
+  const pictures = await paintAround(await paintMaster(recipe, context), recipe, context)
+  const piece = drawPiece({ pictures, own: PAINTED['16:9'], draw: recipe.draw }, context)
+  const versions = await animatePiece(piece, recipe, {}, context)
+  if (draft) return console.log(`  look at it in ${context.outDir}`)
+  const saved = publish(versions, itemDir(recipe.collection, id), path.join(recipe.collection, id))
+  const file = localCollection(recipe.collection)
+  saveVariations(file, id, saved, describe(recipe, piece.palette))
+  console.log(`  saved in ${file}`)
+}
+
+/** Why a wallpaper is not set in motion, or nothing. */
+function staysStill(item) {
+  if (isClosed(item.id, item.title, item.tags)) return 'NSFW'
+  if (item.personal) return 'it was restored from a recording'
+  if (!hasRecipe(item.id)) return 'it has no recipe; "suggest" makes a first one'
+  if (isScene(loadRecipe(item.id))) return 'it is a scene of its own; use "scene"'
+}
+
+const COMMANDS = {
+  scene: (ids, options) => ids.map((id) => [id, () => makeScene(id, options)]),
+  still: (which, options) =>
+    findJobs(which).map((job) => [
+      job.item.id,
+      async () => {
+        await makeStills(job, options)
+        // The old loops went with the old drawing.
+        if (!options.draft && hasRecipe(job.item.id)) {
+          const [again] = findJobs([`${job.collection}:${job.item.id}`])
+          await makeLive(again, options).catch((cause) => {
+            throw new Error(`the stills are saved, but not their loops: ${cause.message}`, {
+              cause,
+            })
+          })
+        }
+      },
+    ]),
+  suggest: (which, options) =>
+    findJobs(which).map((job) => [job.item.id, () => suggestRecipe(job, options)]),
+  live: (which, options) =>
+    findJobs(which, staysStill).map((job) => [job.item.id, () => makeLive(job, options)]),
+  add: (files, { into }) => files.map((file) => [file, () => addPicture(file, into)]),
+}
 
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      all: { type: 'boolean' },
-      only: { type: 'string' },
+      into: { type: 'string' },
       draft: { type: 'boolean' },
+      shape: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
-      'api-base': { type: 'string', default: 'http://127.0.0.1:8081/v1' },
-      'timeout-ms': { type: 'string', default: '600000' },
+      ...SERVER_OPTIONS,
     },
   })
-  const ids = values.all ? listRecipes() : positionals
-  if (values.help || !ids.length)
-    return console.log(`${HELP}\nRecipes: ${listRecipes().join(', ') || 'none yet'}`)
-  const recipes = ids.map(loadRecipe)
-  const server = {
-    apiBase: values['api-base'],
-    apiKey: process.env.RUNE_API_KEY || '',
-    timeoutMs: Number(values['timeout-ms']),
-  }
-  const folder = path.join(LOCAL_STORE_DIR, 'pixel')
-  const unlock = lockStore(LOCAL_STORE_DIR)
-  try {
-    for (const recipe of recipes) {
-      console.log(`\n${recipe.id}: "${recipe.title}"`)
-      const work = path.join(folder, '.work', recipe.id)
-      fs.mkdirSync(work, { recursive: true })
-      const outDir = values.draft ? path.join(work, 'draft') : folder
-      const shapes = Object.keys(recipe.shapes)
-      const context = { recipe, work, outDir, server, log: console.log }
-      // All paintings first: the shapes share their colours.
-      const paintings = {}
-      for (const shape of shapes) paintings[shape] = await loadPainting({ ...context, shape })
-      const palette = choosePalette(recipe, Object.values(paintings))
-      for (const shape of shapes)
-        if (!values.only || values.only === shape)
-          await makeShape({ ...context, shape }, paintings[shape], palette)
-      if (values.draft || values.only) continue
-      const { items: _, ...base } = readJson(path.join(ROOT, 'public', 'store', 'pixel.json'))
-      const file = path.join(LOCAL_STORE_DIR, 'pixel-local.json')
-      saveItem(file, base, toItem(recipe, palette, folder))
-      console.log(`  saved in ${file}`)
-    }
-  } finally {
-    unlock()
-  }
+  const [command, ...which] = positionals
+  if (values.help || !command) return console.log(`${HELP}\nRecipes: ${listRecipes().join(', ')}`)
+  if (!COMMANDS[command])
+    throw new Error(`there is no command "${command}", only ${Object.keys(COMMANDS).join(', ')}`)
+  if (!which.length) throw new Error(`say what to ${command}; see --help`)
+  const { draft, into, shape } = values
+  const options = { draft, into, shape, server: serverFrom(values) }
+  const jobs = COMMANDS[command](which, options)
+  const failed = await runJobs(jobs, options)
+  if (failed.length)
+    throw new Error(`${failed.length} of ${jobs.length} not made: ${failed.join(', ')}`)
 }
 
 main().catch((err) => {

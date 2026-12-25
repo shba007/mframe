@@ -4,19 +4,20 @@
  * user's own devices. The recipe, the art and the result all stay in `store/`, which git
  * ignores, and the item is marked `personal`.
  *
- *   bun tools/restore.mjs store/pixel/personal/<id>.json
+ *   bun tools/restore.mjs store/<collection>/<id>/recipe.json
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
+import { localCollection, saveVariations, toVariation } from './lib/collections.mjs'
 import { lockStore, readJson, sha256, writeAtomic } from './lib/files.mjs'
-import { MODEL, paintCanvas } from './lib/image-server.mjs'
+import { MODEL, SERVER_OPTIONS, paintCanvas, serverFrom } from './lib/image-server.mjs'
 import { decodeImage, encodePng } from './lib/raster.mjs'
-import { LOCAL_STORE_DIR, ROOT } from './lib/registry.mjs'
+import { LOCAL_STORE_DIR, ROOT, itemDir, pixelWorkDir, versionName } from './lib/store.mjs'
 import { decodeLoop, encodeLoop, enlarge } from './pixel/encode.mjs'
 import { checkUntouched, drawCanvas, extend, planCanvas } from './pixel/extend.mjs'
 import { buildPalette } from './pixel/palette.mjs'
-import { fileNames, saveItem, toItem } from './pixel/pipeline.mjs'
+import { describe } from './pixel/pipeline.mjs'
 import { readRecording, restore } from './pixel/restore.mjs'
 import { checkClose } from './pixel/verify.mjs'
 
@@ -26,9 +27,9 @@ Cleans up a screen recording of pixel art and carries it on to fill the screen.
 
   bun tools/restore.mjs <recipe.json>
 
-  --draft             Everything stays in store/pixel/.work/
+  --draft             Everything stays in store/_work/pixel/
   --api-base <url>    (default: http://127.0.0.1:8081/v1)
-  --timeout-ms <n>    Longest wait for the image server (default: 900000)
+  --timeout-ms <n>    Longest wait for the image server (default: 600000)
 `
 
 /** The clean art, kept in the work folder because finding it takes half a minute. */
@@ -69,14 +70,21 @@ async function loadPainting(shape, clip, plan, { work, server, name, log }) {
 const STYLE =
   'Same place, same light, same flat hard-edged pixel art with small crisp square pixels, exactly the same muted colours and contrast. No people, no text, no frame, no second copy of the subject. One seamless full picture, no white bars left.'
 
+const fileNames = (shape) => {
+  const kind = { style: 'pixel', aspect: shape === 'portrait' ? '9:20' : '16:9' }
+  return {
+    video: versionName({ ...kind, motion: 'live' }, 'mp4'),
+    still: versionName({ ...kind, motion: 'static' }, 'png'),
+  }
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       draft: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
-      'api-base': { type: 'string', default: 'http://127.0.0.1:8081/v1' },
-      'timeout-ms': { type: 'string', default: '900000' },
+      ...SERVER_OPTIONS,
     },
   })
   if (values.help || positionals.length !== 1) return console.log(HELP)
@@ -84,14 +92,11 @@ async function main() {
   if (path.relative(LOCAL_STORE_DIR, recipeFile).startsWith('..'))
     throw new Error('the recipe must be in store/, so that it is never committed')
   const recipe = readJson(recipeFile)
+  if (!recipe.collection) throw new Error('the recipe needs a "collection", such as "places"')
   if (recipe.personal !== true) throw new Error('the recipe needs "personal": true')
-  const server = {
-    apiBase: values['api-base'],
-    apiKey: process.env.RUNE_API_KEY || '',
-    timeoutMs: Number(values['timeout-ms']),
-  }
-  const folder = path.join(LOCAL_STORE_DIR, 'pixel')
-  const work = path.join(folder, '.work', recipe.id)
+  const server = serverFrom(values)
+  const folder = itemDir(recipe.collection, recipe.id)
+  const work = pixelWorkDir(recipe.id)
   const outDir = values.draft ? path.join(work, 'draft') : folder
   const log = console.log
   const unlock = lockStore(LOCAL_STORE_DIR)
@@ -110,7 +115,7 @@ async function main() {
       checkUntouched(clip, shape, (k) => frames[k])
       const [W, H] = shape.grid
       const size = { width: W, height: H }
-      const names = fileNames(recipe.id, name)
+      const names = fileNames(name)
       const video = path.join(work, names.video)
       await encodeLoop(video, { ...size, fps, scale: shape.scale, count, frame: (k) => frames[k] })
       const { problems, ...seen } = checkClose(decodeLoop(video, { ...size, fps, count }), frames)
@@ -121,9 +126,18 @@ async function main() {
       log(`  ${name}: ${JSON.stringify({ ...seen, leaves: report.crossings })}`)
     }
     if (values.draft) return
-    const { items: _, ...base } = readJson(path.join(ROOT, 'public', 'store', 'pixel.json'))
-    const file = path.join(LOCAL_STORE_DIR, 'pixel-local.json')
-    saveItem(file, base, toItem(recipe, buildPalette([{ data: clip.usual }], 64, 1), folder))
+    const versions = Object.entries(recipe.shapes).flatMap(([name, { grid, scale }]) => {
+      const size = { width: grid[0] * scale, height: grid[1] * scale }
+      const names = fileNames(name)
+      const [url, video] = [path.join(folder, names.still), path.join(folder, names.video)]
+      return [
+        toVariation('live', 'pixel', size, url, { video, origin: 'recording' }),
+        toVariation('static', 'pixel', size, url, { origin: 'poster' }),
+      ]
+    })
+    const file = localCollection(recipe.collection)
+    const item = describe(recipe, buildPalette([{ data: clip.usual }], 64, 1))
+    saveVariations(file, item.id, versions, item)
     log(`  saved in ${file}, for your own devices only`)
   } finally {
     unlock()

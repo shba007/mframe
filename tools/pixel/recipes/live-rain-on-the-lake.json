@@ -1,0 +1,37 @@
+{
+  "id": "live-rain-on-the-lake",
+  "collection": "nature",
+  "seed": 15,
+  "seconds": 8,
+  "fps": 12,
+  "layers": {
+    "water": {
+      "polygon": [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [0, 1]
+      ]
+    }
+  },
+  "effects": [
+    {
+      "type": "swell",
+      "layer": "water",
+      "amount": [2.6, 1.2],
+      "length": 64,
+      "towards": [0.35, 1],
+      "times": 2,
+      "far": 0.5,
+      "uneven": 0.7
+    },
+    {
+      "type": "ripples",
+      "layer": "water",
+      "count": 26,
+      "size": 46,
+      "flat": 0.3,
+      "step": 0.07
+    }
+  ]
+}

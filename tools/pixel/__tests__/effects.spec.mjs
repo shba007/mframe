@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { animate } from '../animate.mjs'
-import { EFFECTS } from '../effects/index.mjs'
+import { EFFECTS, OVERLAYS, SETTINGS as KNOWN } from '../effects/index.mjs'
 import { buildPalette } from '../palette.mjs'
 import { checkLoop } from '../verify.mjs'
 
@@ -35,16 +35,23 @@ const SETTINGS = {
   canopy: { layer: 'tree', size: 5, colors: ['#1e321e', '#3a5a2e', '#667247', '#a08c5a'] },
   litter: { layer: 'ground', still: 10, moving: 6, travel: [8, 30], colors: ['#dca06e'] },
   clouds: { layer: 'sky', behind: ['tree'], drift: 10 },
-  sheen: { layer: 'tree', from: -0.2 },
   particles: { from: 'tree', travel: [60, 30], count: 30, loops: 2, colors: ['#a5642f'] },
   smoke: { at: [0.6, 0.6], color: '#ffffff', rise: 25, drift: 10 },
   flicker: { layer: 'tree', calm: 0.2, step: 0.08 },
   shimmer: { layer: 'tree', glints: 0.3 },
+  pour: { layer: 'tree', streak: [2, 6], travel: [0, 60], step: 0.06 },
   precipitation: { kind: 'snow', count: 40 },
+  glow: { layer: 'sky', patch: [14, 8], travel: [12, 3], step: 0.06, share: 0.8 },
+  swell: { layer: 'ground', amount: [4, 2], length: 20 },
+  ripples: { layer: 'ground', count: 12, size: 10 },
+  twinkle: { layer: 'tree', share: 1 },
+  meteor: { layer: 'tree', from: [0.2, 0.2], at: [0.6, 0.6] },
 }
 
 describe('pixel art effects', () => {
-  it('has a test for every effect', () => {
+  it('has a test for every effect, with settings a recipe may use', () => {
+    for (const [type, { layer: _, ...settings }] of Object.entries(SETTINGS))
+      for (const name of Object.keys(settings)) expect(KNOWN[type].split(' ')).toContain(name)
     expect(Object.keys(SETTINGS).toSorted()).toEqual(Object.keys(EFFECTS).toSorted())
   })
 
@@ -64,6 +71,21 @@ describe('pixel art effects', () => {
         })
       expect(outside).toBe(0)
       expect(changed).toBeGreaterThan(20)
+    })
+
+  // Leaves, rain and smoke are in the air at every moment; the scene below them is not.
+  const onStills = Object.entries(SETTINGS).filter(
+    ([type]) => !OVERLAYS.has(type) && type !== 'litter',
+  )
+  for (const [type, settings] of onStills)
+    it(`${type} begins exactly on a still`, () => {
+      // A crown that is drawn anew is not the one in the still.
+      const { colors: _, ...own } = settings
+      const piece = { ...scene([{ type, ...own }]), rest: true }
+      const frame = animate(piece)
+      expect(frame(0, count)).toEqual(piece.pixels)
+      const later = Array.from({ length: count }, (_, n) => frame(n, count))
+      expect(later.some((f) => f.some((c, i) => c !== piece.pixels[i]))).toBe(true)
     })
 
   it('sway leaves everything away from its layer untouched', () => {

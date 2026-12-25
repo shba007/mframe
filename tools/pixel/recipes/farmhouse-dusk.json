@@ -1,368 +1,221 @@
 {
   "id": "farmhouse-dusk",
   "title": "Farmhouse at Dusk",
-  "category": "Pixel Art",
+  "collection": "places",
   "tags": ["Pixel Art", "Dusk", "Farmhouse", "Wind", "Warm", "Live"],
   "seed": 7,
-  "colors": 72,
   "seconds": 8,
   "fps": 12,
   "wind": {
     "gusts": 2,
-    "length": 260
+    "length": 390
   },
-  "shapes": {
-    "landscape": {
-      "seed": 7,
-      "prompt": "A lone farmhouse with one lit window on a grassy hill at dusk, tall wind-blown grass in the foreground, one large oak tree on the left, layered dark hills receding into warm haze, huge sky with stepped amber and dusty violet cloud bands, a gravel path leading into the distance.",
-      "layers": {
-        "sky": {
-          "point": [0.52, 0.28],
-          "flat": {
-            "merge": 0.015
-          }
-        },
-        "tree": {
-          "box": [0.036, 0.32, 0.281, 0.726],
-          "seeThrough": "sky"
-        },
-        "house": {
-          "box": [0.625, 0.24, 0.866, 0.48]
-        },
-        "window": {
-          "polygon": [
-            [0.688, 0.392],
-            [0.709, 0.392],
-            [0.709, 0.444],
-            [0.688, 0.444]
-          ]
-        },
-        "path": {
-          "point": [0.2, 0.83]
-        },
-        "trees": {
-          "parts": [
-            {
-              "box": [0.932, 0.245, 1, 0.5]
-            },
-            {
-              "box": [0.858, 0.355, 0.913, 0.455]
-            },
-            {
-              "box": [0.475, 0.5, 0.523, 0.585]
-            },
-            {
-              "box": [0.545, 0.465, 0.593, 0.52]
-            }
-          ],
-          "seeThrough": "sky"
-        },
-        "grass": {
-          "polygon": [
-            [0, 0.8],
-            [0.12, 0.735],
-            [0.2, 0.735],
-            [0.3, 0.705],
-            [0.36, 0.69],
-            [0.45, 0.72],
-            [0.62, 0.65],
-            [0.76, 0.62],
-            [1, 0.54],
-            [1, 1],
-            [0, 1]
-          ],
-          "without": ["path", "tree"]
-        },
-        "hill": {
-          "polygon": [
-            [0.4, 0.69],
-            [0.47, 0.6],
-            [0.55, 0.525],
-            [0.64, 0.485],
-            [0.86, 0.475],
-            [1, 0.47],
-            [1, 0.54],
-            [0.76, 0.62],
-            [0.62, 0.65],
-            [0.45, 0.72]
-          ],
-          "without": ["house", "trees", "sky", "grass"]
-        },
-        "hills": {
-          "polygon": [
-            [0, 0.53],
-            [0.5, 0.53],
-            [0.5, 0.7],
-            [0, 0.7]
-          ],
-          "without": ["tree", "trees", "hill", "grass"],
-          "flat": {
-            "merge": 0.03,
-            "smallest": 20
-          }
-        }
-      },
-      "effects": [
-        {
-          "type": "sway",
-          "layer": "tree",
-          "amount": 2.4,
-          "clump": [8, 6],
-          "anchor": [0.158, 0.72],
-          "reach": 0.3
-        },
-        {
-          "type": "sway",
-          "layer": "trees",
-          "amount": 1.4,
-          "clump": [6, 5],
-          "flutter": 0.45
-        },
-        {
-          "type": "sway",
-          "layer": "hill",
-          "amount": 1.2,
-          "clump": [5, 7],
-          "bend": true,
-          "behind": false,
-          "flutter": 0.2
-        },
-        {
-          "type": "sway",
-          "layer": "grass",
-          "amount": 3,
-          "clump": [5, 16],
-          "far": 0.4,
-          "bend": true,
-          "behind": false
-        },
-        {
-          "type": "sheen",
-          "layer": "grass",
-          "clump": [6, 5],
-          "from": 0.2,
-          "step": 0.06
-        },
-        {
-          "type": "flicker",
-          "layer": "window"
-        },
-        {
-          "type": "smoke",
-          "at": [0.81, 0.242],
-          "color": "#d8b8a8",
-          "rise": 50,
-          "drift": 34,
-          "strength": 0.6,
-          "size": 7,
-          "puffs": 16
-        },
-        {
-          "type": "particles",
-          "name": "leaves",
-          "sprite": "leaf",
-          "count": 34,
-          "from": "tree",
-          "travel": [420, 120],
-          "loops": 2,
-          "wobble": [7, 3],
-          "colors": ["#23281c", "#5a3a22", "#a5642f"]
-        },
-        {
-          "type": "particles",
-          "name": "near-leaves",
-          "sprite": "big-leaf",
-          "count": 9,
-          "area": [-0.35, 0.15, 0.55, 0.6],
-          "travel": [520, 190],
-          "loops": 1,
-          "wobble": [9, 2],
-          "tumble": 4,
-          "colors": ["#2a2a1c", "#6e3f22", "#b0662e"]
-        },
-        {
-          "type": "particles",
-          "name": "fireflies",
-          "sprite": "dot",
-          "count": 14,
-          "area": [0.3, 0.7, 1, 0.95],
-          "travel": [14, -16],
-          "loops": 1,
-          "wobble": [5, 1],
-          "blink": true,
-          "colors": ["#ffd980"]
-        },
-        {
-          "type": "particles",
-          "name": "ground",
-          "sprite": "small-leaf",
-          "count": 26,
-          "area": [-0.1, 0.72, 0.4, 1],
-          "travel": [150, 6],
-          "loops": 2,
-          "wobble": [1, 5],
-          "only": "path",
-          "colors": ["#a07a45", "#7c5a34", "#4b4a2a"]
-        }
+  "paint": {
+    "prompt": "A lone farmhouse with one lit window on a grassy hill at dusk, tall wind-blown grass in the foreground, one large oak tree on the left, layered dark hills receding into warm haze, huge sky with stepped amber and dusty violet cloud bands, a gravel path leading into the distance.",
+    "style": "High-detail hand-placed pixel art in the manner of a modern 16-bit landscape study, realistic light and perspective, limited palette of about 40 muted colours, light and shade in flat stepped bands, crisp pixel clusters, no blur, no gradients, no text, no people, no signature, no border."
+  },
+  "redraw": {
+    "blur": 160,
+    "seed": 19,
+    "prompt": "A lone old white-boarded farmhouse with a dark slate roof, a chimney and one warmly lit window on a grassy hill at dusk. One oak tree on the left with thousands of tiny leaves against the light, shrubs on the ridge, a gravel path at the bottom left, long wind-blown grass with fine separate blades in the foreground, far hazy violet hills. Amber sky with soft dusty violet clouds. Natural dim evening light: the ground, trees and house are in shade."
+  },
+  "around": {
+    "portrait": "the amber and dusty violet evening sky goes on far upwards, darker and calmer towards the top; the shaded hillside of long dark olive grass goes on far downwards, with the gravel path at the bottom left",
+    "landscape": "the evening sky, the far hazy violet hills and the dark grassy hillside go on to both sides; no second house and no second oak"
+  },
+  "layers": {
+    "sky": {
+      "point": [0.52, 0.28],
+      "flat": {
+        "merge": 0.015
+      }
+    },
+    "tree": {
+      "box": [0.036, 0.32, 0.281, 0.726],
+      "seeThrough": "sky"
+    },
+    "house": {
+      "box": [0.625, 0.24, 0.866, 0.48]
+    },
+    "window": {
+      "polygon": [
+        [0.688, 0.392],
+        [0.709, 0.392],
+        [0.709, 0.444],
+        [0.688, 0.444]
       ]
     },
-    "portrait": {
-      "seed": 21,
-      "prompt": "Tall vertical composition. A small white wooden farmhouse with a dark slate roof, a chimney and one lit window stands on a grassy hill in the upper right of the lower half, one large dark oak tree on the left, layered dusky hills receding into warm haze behind, a gravel path winding from the bottom left up towards the house, tall wind-blown grass filling the foreground, and above it all a very high dusk sky with stepped amber and dusty violet cloud bands.",
-      "layers": {
-        "sky": {
-          "point": [0.5, 0.1],
-          "flat": true
+    "path": {
+      "point": [0.2, 0.83]
+    },
+    "trees": {
+      "parts": [
+        {
+          "box": [0.932, 0.245, 1, 0.5]
         },
-        "tree": {
-          "box": [0, 0.22, 0.35, 0.565],
-          "seeThrough": "sky"
+        {
+          "box": [0.858, 0.355, 0.913, 0.455]
         },
-        "house": {
-          "box": [0.52, 0.325, 0.995, 0.505]
+        {
+          "box": [0.475, 0.5, 0.523, 0.585]
         },
-        "window": {
-          "polygon": [
-            [0.795, 0.442],
-            [0.856, 0.442],
-            [0.856, 0.473],
-            [0.795, 0.473]
-          ]
-        },
-        "path": {
-          "point": [0.17, 0.62]
-        },
-        "trees": {
-          "polygon": [
-            [0.4, 0.465],
-            [0.535, 0.46],
-            [0.56, 0.515],
-            [0.4, 0.51]
-          ],
-          "without": ["house"],
-          "seeThrough": "sky"
-        },
-        "grass": {
-          "polygon": [
-            [0, 0.575],
-            [0.05, 0.535],
-            [0.2, 0.52],
-            [0.5, 0.515],
-            [1, 0.515],
-            [1, 1],
-            [0, 1]
-          ],
-          "without": ["path", "tree"]
-        },
-        "hills": {
-          "polygon": [
-            [0.2, 0.38],
-            [0.6, 0.38],
-            [0.6, 0.5],
-            [0.2, 0.5]
-          ],
-          "without": ["tree", "house", "trees"],
-          "flat": {
-            "merge": 0.045,
-            "smallest": 30
-          }
+        {
+          "box": [0.545, 0.465, 0.593, 0.52]
         }
-      },
-      "effects": [
-        {
-          "type": "sway",
-          "layer": "tree",
-          "amount": 2.4,
-          "clump": [8, 6],
-          "anchor": [0.02, 0.56],
-          "reach": 0.24
-        },
-        {
-          "type": "sway",
-          "layer": "trees",
-          "amount": 1.4,
-          "clump": [6, 5],
-          "flutter": 0.45
-        },
-        {
-          "type": "sway",
-          "layer": "grass",
-          "amount": 3,
-          "clump": [5, 16],
-          "far": 0.4,
-          "bend": true,
-          "behind": false
-        },
-        {
-          "type": "sheen",
-          "layer": "grass",
-          "clump": [6, 5],
-          "from": 0.2,
-          "step": 0.06
-        },
-        {
-          "type": "flicker",
-          "layer": "window"
-        },
-        {
-          "type": "smoke",
-          "at": [0.812, 0.328],
-          "color": "#d8b8a8",
-          "rise": 74,
-          "drift": 34,
-          "strength": 0.6,
-          "size": 9,
-          "puffs": 16
-        },
-        {
-          "type": "particles",
-          "name": "leaves",
-          "sprite": "leaf",
-          "count": 34,
-          "from": "tree",
-          "travel": [300, 190],
-          "loops": 2,
-          "wobble": [7, 3],
-          "colors": ["#23281c", "#5a3a22", "#a5642f"]
-        },
-        {
-          "type": "particles",
-          "name": "near-leaves",
-          "sprite": "big-leaf",
-          "count": 9,
-          "area": [-0.7, 0.25, 0.4, 0.65],
-          "travel": [380, 260],
-          "loops": 1,
-          "wobble": [9, 2],
-          "tumble": 4,
-          "colors": ["#2a2a1c", "#6e3f22", "#b0662e"]
-        },
-        {
-          "type": "particles",
-          "name": "fireflies",
-          "sprite": "dot",
-          "count": 14,
-          "area": [0.2, 0.6, 1, 0.95],
-          "travel": [14, -16],
-          "loops": 1,
-          "wobble": [5, 1],
-          "blink": true,
-          "colors": ["#ffd980"]
-        },
-        {
-          "type": "particles",
-          "name": "ground",
-          "sprite": "small-leaf",
-          "count": 26,
-          "area": [-0.2, 0.55, 0.35, 1],
-          "travel": [110, 8],
-          "loops": 2,
-          "wobble": [1, 5],
-          "only": "path",
-          "colors": ["#a07a45", "#7c5a34", "#4b4a2a"]
-        }
+      ],
+      "seeThrough": "sky"
+    },
+    "stones": {
+      "polygon": [
+        [-0.02, 1.3],
+        [0.05, 1.45],
+        [0.12, 1.62],
+        [0.2, 1.82],
+        [0.3, 2.08],
+        [0.4, 2.6],
+        [-0.02, 2.6]
       ]
+    },
+    "grass": {
+      "polygon": [
+        [0, 0.8],
+        [0.12, 0.735],
+        [0.2, 0.735],
+        [0.3, 0.705],
+        [0.36, 0.69],
+        [0.45, 0.72],
+        [0.62, 0.65],
+        [0.76, 0.62],
+        [1, 0.54],
+        [1, 1],
+        [0, 1]
+      ],
+      "without": ["path", "tree", "stones"]
+    },
+    "hill": {
+      "polygon": [
+        [0.4, 0.69],
+        [0.47, 0.6],
+        [0.55, 0.525],
+        [0.64, 0.485],
+        [0.86, 0.475],
+        [1, 0.47],
+        [1, 0.54],
+        [0.76, 0.62],
+        [0.62, 0.65],
+        [0.45, 0.72]
+      ],
+      "without": ["house", "trees", "sky", "grass"]
+    },
+    "hills": {
+      "polygon": [
+        [0, 0.53],
+        [0.5, 0.53],
+        [0.5, 0.7],
+        [0, 0.7]
+      ],
+      "without": ["tree", "trees", "hill", "grass"],
+      "flat": {
+        "merge": 0.03,
+        "smallest": 20
+      }
     }
   },
-  "keepColors": ["#8a6f76", "#a78886", "#c9a69a", "#dcbda6", "#f7c64a", "#fbdc86"]
+  "effects": [
+    {
+      "type": "sway",
+      "layer": "tree",
+      "amount": 4.8,
+      "clump": [12, 9],
+      "anchor": [0.158, 0.72],
+      "reach": 0.3
+    },
+    {
+      "type": "sway",
+      "layer": "trees",
+      "amount": 3,
+      "clump": [9, 7.5],
+      "flutter": 0.45
+    },
+    {
+      "type": "sway",
+      "layer": "hill",
+      "amount": 2.4,
+      "clump": [7.5, 10.5],
+      "bend": true,
+      "behind": false,
+      "flutter": 0.2
+    },
+    {
+      "type": "sway",
+      "layer": "grass",
+      "amount": 6,
+      "clump": [7.5, 24],
+      "far": 0.4,
+      "bend": true,
+      "behind": false,
+      "flutter": 0.3
+    },
+    {
+      "type": "flicker",
+      "layer": "window"
+    },
+    {
+      "type": "smoke",
+      "at": [0.81, 0.242],
+      "color": "#d8b8a8",
+      "rise": 75,
+      "drift": 51,
+      "strength": 0.6,
+      "size": 10.5,
+      "puffs": 16
+    },
+    {
+      "type": "particles",
+      "name": "leaves",
+      "sprite": "leaf",
+      "count": 55,
+      "from": "tree",
+      "travel": [630, 180],
+      "loops": 2,
+      "wobble": [10.5, 3],
+      "colors": ["#23281c", "#5a3a22", "#a5642f"]
+    },
+    {
+      "type": "particles",
+      "name": "near-leaves",
+      "sprite": "big-leaf",
+      "count": 9,
+      "area": [-0.35, 0.15, 0.55, 0.6],
+      "travel": [780, 285],
+      "loops": 1,
+      "wobble": [13.5, 2],
+      "tumble": 4,
+      "colors": ["#2a2a1c", "#6e3f22", "#b0662e"]
+    },
+    {
+      "type": "particles",
+      "name": "fireflies",
+      "sprite": "dot",
+      "count": 14,
+      "area": [0.3, 0.7, 1, 0.95],
+      "travel": [21, -24],
+      "loops": 1,
+      "wobble": [7.5, 1],
+      "blink": true,
+      "colors": ["#ffd980"]
+    },
+    {
+      "type": "particles",
+      "name": "ground",
+      "sprite": "small-leaf",
+      "count": 26,
+      "area": [-0.1, 0.72, 0.4, 1],
+      "travel": [225, 9],
+      "loops": 2,
+      "wobble": [1.5, 5],
+      "only": "path",
+      "colors": ["#a07a45", "#7c5a34", "#4b4a2a"]
+    }
+  ]
 }

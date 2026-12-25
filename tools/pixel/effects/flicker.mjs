@@ -9,7 +9,9 @@ export function flicker(scene, settings) {
   const up = palette.shade(step)
   const down = palette.shade(-step)
   return (frame, t) => {
-    const n = cellNoise(Math.floor(((t % 1) + 1e-9) * changes), 0, seed)
+    const at = Math.floor(((t % 1) + 1e-9) * changes)
+    if (scene.rest && !at) return
+    const n = cellNoise(at, 0, seed)
     if (n < calm) return
     const to = n < (1 + calm) / 2 ? down : up
     for (let i = 0; i < frame.length; i++) if (mask[i]) frame[i] = to[frame[i]]

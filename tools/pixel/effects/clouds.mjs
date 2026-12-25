@@ -21,7 +21,9 @@ export function clouds(scene, settings) {
   const area = sky.slice()
   // Of what is behind the other layers, only what borders on sky is sky.
   const hidden = new Uint8Array(w * h)
-  for (const name of behind) scene.layer(name).forEach((on, i) => on && (hidden[i] = 1))
+  // On a still, nothing takes what is in front away, so no sky is drawn there.
+  for (const name of scene.rest ? [] : behind)
+    scene.layer(name).forEach((on, i) => on && (hidden[i] = 1))
   fillBehind({ width: w, height: h, pixels: sky }, hidden).forEach((v, i) => {
     if (hidden[i] && v) area[i] = 1
   })

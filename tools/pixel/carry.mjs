@@ -5,7 +5,7 @@
  */
 
 /** Small things that differ from the still picture, one list per picture. */
-export function findLeaves({ width: w, height: h, frames, usual }, zone) {
+function findLeaves({ width: w, height: h, frames, usual }, zone) {
   return frames.map((frame) => {
     const state = new Uint8Array(w * h)
     const differs = (i) => {
@@ -49,7 +49,7 @@ export function findLeaves({ width: w, height: h, frames, usual }, zone) {
 const median = (list) => list.toSorted((a, b) => a - b)[list.length >> 1]
 
 /** How far a typical moving leaf gets from each picture to the next. */
-export function measureGusts(leaves, count, reach) {
+function measureGusts(leaves, count, reach) {
   const raw = leaves.map((list, k) => {
     const next = leaves[(k + 1) % count]
     const moves = list.flatMap((a) => {

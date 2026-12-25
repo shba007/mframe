@@ -1,54 +1,115 @@
 /** Reads a recipe: everything about one piece. A new wallpaper is a new recipe, not new code. */
 import fs from 'node:fs'
 import path from 'node:path'
-import { EFFECTS } from './effects/index.mjs'
+import { isClosed } from '../lib/collections.mjs'
+import { readJson, writeJson } from '../lib/files.mjs'
+import { EFFECTS, SETTINGS } from './effects/index.mjs'
+import { FIND } from './find.mjs'
 
-export const RECIPES = path.join(import.meta.dirname, 'recipes')
+const RECIPES = path.join(import.meta.dirname, 'recipes')
 
-// The art grid times the scale is the screen size, so every art pixel is the same square.
-export const SHAPES = {
-  landscape: { width: 640, height: 360, scale: 3 },
-  portrait: { width: 360, height: 800, scale: 3 },
-}
-
+/** How a scene is drawn. The model paints it, and `draw.mjs` puts it on the art grid. */
 export const STYLE =
-  'High-detail hand-placed pixel art in the manner of a modern 16-bit landscape study, realistic light and perspective, limited palette of about 40 muted colours, light and shade in flat stepped bands, crisp pixel clusters, no blur, no gradients, no text, no people, no signature, no border.'
+  'Very fine, highly detailed pixel art, about 640 pixels tall: tiny square pixels, rich small texture in leaves, grass, stone, bark and water, soft natural light, gentle low contrast, many close muted tones, broad skies in a few soft flat bands with ragged edges. No outlines, no comic look, no people, no text, no border.'
+
+/** For pictures without nature in them: asked for leaves, the model paints leaves anywhere. */
+export const PLAIN_STYLE =
+  'Very fine, highly detailed pixel art, about 640 pixels tall: tiny square pixels, soft natural light, gentle low contrast, many close muted tones. Smooth surfaces stay smooth and empty, in a few soft flat bands with ragged edges. Dark areas stay completely dark and empty. No outlines, no comic look, no people, no text, no border.'
 
 const fail = (id, problem) => {
   throw new Error(`Recipe "${id}": ${problem}`)
 }
 
+const RECIPE =
+  'id title author collection tags personal seed seconds fps wind paint redraw around aroundSeed draw layers effects'
+const LAYER =
+  'box point polygon layer find minus parts grow shrink within without notColors reachColors seeThrough flat fade pale'
+
+/** Says what a word that is not known was probably meant to be. */
+function checkWords(id, where, given, known) {
+  const words = known.split(' ')
+  for (const word of Object.keys(given)) {
+    if (words.includes(word)) continue
+    const like = words.find((w) => w.startsWith(word.slice(0, 3)) || word.startsWith(w))
+    fail(
+      id,
+      `${where} has "${word}", which means nothing${like ? `; did you mean "${like}"?` : ''}`,
+    )
+  }
+}
+
+const isPlace = (p, size) => Array.isArray(p) && p.length === size && p.every(Number.isFinite)
+
+function checkLayer(id, name, spec, before) {
+  checkWords(id, `the layer "${name}"`, spec, LAYER)
+  for (const part of spec.parts ?? [spec]) {
+    const { box, point, polygon, layer, find } = part
+    if (!box && !point && !polygon && !layer && !find)
+      fail(id, `the layer "${name}" needs a box, point, polygon, layer or find`)
+    if ((box && !isPlace(box, 4)) || (point && !isPlace(point, 2)))
+      fail(id, `the layer "${name}" has a place that is not a list of numbers`)
+    if (find && !FIND[find])
+      fail(id, `the layer "${name}" cannot find "${find}", only ${Object.keys(FIND).join(', ')}`)
+  }
+  for (const outline of [spec.within, ...(spec.parts ?? [spec]).map((p) => p.polygon)])
+    if (outline && (outline.length < 3 || !outline.every((p) => isPlace(p, 2))))
+      fail(id, `the layer "${name}" needs outlines of at least three [x, y]`)
+  const used = [
+    ...(spec.parts ?? [spec]).map((p) => p.layer),
+    spec.seeThrough,
+    ...(spec.without ?? []),
+  ]
+  for (const other of used)
+    if (other && !before.includes(other))
+      fail(id, `the layer "${name}" uses "${other}", which must come before it`)
+}
+
+/**
+ * A recipe with `paint` is a scene of its own. One without sets the pixel art still of the
+ * wallpaper with the same id in motion.
+ */
 export function checkRecipe(recipe, id = recipe.id) {
   if (!/^[a-z0-9-]+$/.test(recipe.id ?? ''))
     fail(id, 'needs an "id" of small letters, digits and -')
   if (recipe.id !== id) fail(id, `its "id" is "${recipe.id}", but must match the file name`)
-  for (const key of ['title', 'category']) if (!recipe[key]) fail(id, `needs a "${key}"`)
-  const { colors = 64, seconds = 8, fps = 12 } = recipe
-  if (!(colors >= 8 && colors <= 256)) fail(id, '"colors" must be from 8 to 256')
-  if (!Number.isInteger(seconds * fps) || seconds <= 0) fail(id, 'needs whole frames per loop')
-  const shapes = Object.keys(recipe.shapes ?? {})
-  if (!shapes.length) fail(id, 'needs "shapes"')
-  for (const shape of shapes) {
-    if (!SHAPES[shape]) fail(id, `unknown shape "${shape}"`)
-    const { prompt, layers = {}, effects = [] } = recipe.shapes[shape]
-    if (!prompt) fail(id, `${shape} needs a "prompt"`)
-    for (const [name, layer] of Object.entries(layers)) {
-      const parts = layer.parts ?? [layer]
-      if (!parts.every((p) => p.box || p.point || p.polygon || p.layer))
-        fail(id, `the layer "${name}" needs a box, point, polygon or layer`)
-    }
-    for (const { type, layer } of effects) {
-      if (!EFFECTS[type]) fail(id, `unknown effect "${type}"`)
-      if (layer && !layers[layer]) fail(id, `${type} uses the unknown layer "${layer}"`)
-    }
+  if (!recipe.collection) fail(id, 'needs a "collection"')
+  if (isClosed(recipe.id, recipe.title, recipe.collection, recipe.tags)) fail(id, 'NSFW is skipped')
+  checkWords(id, 'it', recipe, RECIPE)
+  if (recipe.paint && !recipe.paint.prompt) fail(id, 'needs a "prompt" in "paint"')
+  if (recipe.paint && !recipe.title) fail(id, 'needs a "title"')
+  const { seconds = 8, fps = 12, layers = {}, effects = [] } = recipe
+  if (!Number.isInteger(seconds * fps) || !(seconds > 0)) fail(id, 'needs whole pictures per loop')
+  if (!recipe.paint && !effects.length) fail(id, 'needs "paint", or "effects" for a still')
+  const names = Object.keys(layers)
+  names.forEach((name, i) => checkLayer(id, name, layers[name], names.slice(0, i)))
+  for (const effect of effects) {
+    const { type, name: _, layer, ...settings } = effect
+    if (!EFFECTS[type]) fail(id, `unknown effect "${type}"`)
+    checkWords(id, `the effect "${type}"`, settings, SETTINGS[type])
+    for (const used of [layer, typeof settings.from === 'string' && settings.from, settings.only])
+      if (used && !layers[used]) fail(id, `${type} uses the unknown layer "${used}"`)
+    if (!layer && !['particles', 'smoke', 'precipitation'].includes(type))
+      fail(id, `${type} needs a "layer"`)
   }
-  return { colors, seconds, fps, seed: 1, ...recipe }
+  return { seconds, fps, seed: 1, ...recipe, layers, effects }
 }
+
+export const isScene = (recipe) => Boolean(recipe.paint)
+export const hasRecipe = (id) => fs.existsSync(path.join(RECIPES, `${id}.json`))
 
 export function loadRecipe(id) {
   const file = path.join(RECIPES, `${id}.json`)
   if (!fs.existsSync(file)) throw new Error(`There is no recipe ${file}`)
-  return checkRecipe(JSON.parse(fs.readFileSync(file, 'utf8')), id)
+  return checkRecipe(readJson(file), id)
+}
+
+/** Saves a first guess. A recipe that is there already is never replaced. */
+export function saveRecipe(recipe) {
+  if (hasRecipe(recipe.id))
+    throw new Error(`there is a recipe "${recipe.id}" already; change that one`)
+  const file = path.join(RECIPES, `${recipe.id}.json`)
+  writeJson(file, recipe)
+  return file
 }
 
 export const listRecipes = () =>

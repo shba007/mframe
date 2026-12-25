@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
-import { ROOT } from '../../lib/registry.mjs'
+import { ROOT } from '../../lib/store.mjs'
 import { drawCarried, findCrossings } from '../carry.mjs'
 import { checkUntouched, planCanvas } from '../extend.mjs'
 import { growTree, measureSway } from '../foliage.mjs'

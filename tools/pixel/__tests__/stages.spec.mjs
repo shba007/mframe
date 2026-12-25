@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vite-plus/test'
 import { decodeLoop, encodeLoop } from '../encode.mjs'
 import { fillBehind, maskToGrid, polygonMask } from '../layers.mjs'
 import { Palette, buildPalette } from '../palette.mjs'
-import { saveItem, toItem } from '../pipeline.mjs'
 import { flatten, removeSpecks, toGrid } from '../pixelize.mjs'
 import { checkRecipe, listRecipes, loadRecipe } from '../recipe.mjs'
 import { checkVideo } from '../verify.mjs'
@@ -86,33 +85,21 @@ describe('pixel art stages', () => {
 
   it('refuses broken recipes and accepts every saved one', () => {
     for (const id of listRecipes()) expect(loadRecipe(id).id).toBe(id)
-    const good = { id: 'a', title: 'A', category: 'B', shapes: { landscape: { prompt: 'x' } } }
-    expect(checkRecipe(good)).toMatchObject({ fps: 12, seconds: 8, colors: 64 })
-    const bad = (shape) => () => checkRecipe({ ...good, shapes: shape })
-    expect(bad({})).toThrow(/needs "shapes"/)
-    expect(bad({ square: { prompt: 'x' } })).toThrow(/unknown shape/)
-    expect(bad({ landscape: { prompt: 'x', effects: [{ type: 'zoom' }] } })).toThrow(/zoom/)
-    expect(bad({ landscape: { prompt: 'x', effects: [{ type: 'sway', layer: 'tree' }] } })).toThrow(
-      /unknown layer/,
-    )
-  })
-
-  it('saves a video per shape and keeps other items', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mframe-pixel-'))
-    try {
-      const file = path.join(dir, 'pixel-local.json')
-      const recipe = { id: 'a', title: 'A', category: 'B', shapes: { landscape: {}, portrait: {} } }
-      const item = toItem(recipe, palette, dir)
-      expect(item.video).toBe(path.join(dir, 'a-loop.mp4'))
-      expect(item.portraitVideo).toBe(path.join(dir, 'a-portrait-loop.mp4'))
-      saveItem(file, { version: '1.0.0', name: 'Pixel Art' }, { id: 'other' })
-      saveItem(file, {}, item)
-      saveItem(file, {}, item)
-      const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
-      expect(saved.name).toBe('Pixel Art')
-      expect(saved.items.map((i) => i.id)).toEqual(['other', 'a'])
-    } finally {
-      fs.rmSync(dir, { recursive: true })
-    }
+    const good = { id: 'a', title: 'A', collection: 'b', paint: { prompt: 'x' } }
+    expect(checkRecipe(good)).toMatchObject({ fps: 12, seconds: 8, effects: [] })
+    const bad = (more) => () => checkRecipe({ ...good, ...more })
+    expect(bad({ paint: {} })).toThrow(/prompt/)
+    expect(bad({ shapes: {} })).toThrow(/"shapes", which means nothing/)
+    expect(bad({ paint: undefined })).toThrow(/"paint", or "effects"/)
+    expect(bad({ tags: ['NSFW'] })).toThrow(/NSFW/)
+    const box = { box: [0, 0, 1, 1] }
+    expect(bad({ layers: { a: { box: [0, 0, 1] } } })).toThrow(/not a list of numbers/)
+    expect(bad({ layers: { a: { find: 'dog' } } })).toThrow(/cannot find "dog"/)
+    expect(bad({ layers: { a: { ...box, fades: 3 } } })).toThrow(/did you mean "fade"/)
+    expect(bad({ layers: { a: { ...box, without: ['b'] }, b: box } })).toThrow(/come before/)
+    const sway = { type: 'sway', layer: 'a', amuont: 2 }
+    expect(bad({ layers: { a: box }, effects: [sway] })).toThrow(/amuont/)
+    expect(bad({ effects: [{ type: 'zoom' }] })).toThrow(/zoom/)
+    expect(bad({ effects: [{ type: 'sway', layer: 'tree' }] })).toThrow(/unknown layer/)
   })
 })

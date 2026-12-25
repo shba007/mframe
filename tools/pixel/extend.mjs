@@ -58,7 +58,7 @@ function realColors(data, colors) {
 }
 
 /** The painting on the art grid, lined up with the clip and in the clip's own colours. */
-export function placePainting(painted, clip, shape, plan, colors) {
+function placePainting(painted, clip, shape, plan, colors) {
   const { grid, at } = shape
   const [W, H] = grid
   const fine = 2
