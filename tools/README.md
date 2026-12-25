@@ -1,165 +1,230 @@
 # MFrame Tools
 
-Everything that makes or prepares wallpapers. Each tool is one command, with its stages in a folder of the same name and their tests in `__tests__/` beside them. `bun run test:unit` runs all tests.
+Everything that makes or prepares wallpapers. Run the commands from the root of the repo.
 
-| Command              | Stages      | What it does                                                              |
-| -------------------- | ----------- | ------------------------------------------------------------------------- |
-| `tools/pixel.mjs`    | `pixel/`    | [Live pixel art](#live-pixel-art-toolspixelmjs), made from a recipe       |
-| `tools/live.mjs`     | in the file | [Live wallpapers](#live-pipeline-toolslivemjs) from real video clips      |
-| `tools/outpaint.mjs` | `outpaint/` | [Wide and tall versions](#outpaint-pipeline-toolsoutpaintmjs) of pictures |
+| I want to…                                                               | Command                                           |
+| ------------------------------------------------------------------------ | ------------------------------------------------- |
+| [add a picture of my own](#add-a-picture)                                | `bun tools/pixel.mjs add photo.jpg --into nature` |
+| [fill in missing versions](#fill-in-missing-versions)                    | `bun tools/variations.mjs fill`                   |
+| [turn a photo into pixel art](#photo-to-pixel-art)                       | `bun tools/pixel.mjs still nature:my-photo`       |
+| [make that pixel art move](#still-to-live)                               | `bun tools/pixel.mjs live nature:my-photo`        |
+| [invent a new moving scene](#a-new-scene)                                | `bun tools/pixel.mjs scene linden-lane`           |
+| [restore a screen recording](#restore-a-recording)                       | `bun tools/restore.mjs store/…/recipe.json`       |
+| [make a live wallpaper from a video clip](#a-live-wallpaper-from-a-clip) | `bun tools/live.mjs`                              |
+| [fix a bad result](#fix-a-bad-result)                                    |                                                   |
+| [know where files go](#where-files-go)                                   |                                                   |
 
-They share `tools/lib/`: `registry.mjs` (registries and downloads), `files.mjs` (safe writes, backups, one tool at a time), `image-server.mjs` (painting, outpainting, cutting out), `raster.mjs` (reading and writing pictures) and `ffmpeg.mjs`. Images and videos go to `store/` at the repo root, which is gitignored.
+## Before you start
 
-## Store Layout
+- The image server must run at `http://127.0.0.1:8081/v1`, with its key as `RUNE_API_KEY` in `.env`. If it does not answer, start Docker Desktop. A picture takes one to two minutes. `live`, `suggest`, `add` and `tools/live.mjs` need no server.
+- `ffmpeg` comes from `FFMPEG`, else `tools/bin/ffmpeg.exe`, else `PATH`.
+- Every tool has `--help`. Only one tool at a time can save to `store/`, but `--draft` runs beside it.
+
+What you can rely on:
+
+- Nothing is saved until every shape passed its checks. A failed run changes nothing.
+- What is replaced goes to `store/_backups/<date>-<what>/`.
+- Finished paintings are kept. After Ctrl+C or a crash, run the same command again: it carries on.
+- The same recipe and seed give the same picture.
+- NSFW is never touched. People are never repainted and never move.
+
+## Add a picture
+
+```bash
+bun tools/pixel.mjs add photo.jpg --into nature
+bun tools/variations.mjs fill --id photo        # its other shapes, and its pixel art
+```
+
+## Fill in missing versions
+
+```bash
+bun tools/variations.mjs                                  # what is missing, what can be made, what cannot and why
+bun tools/variations.mjs fill                             # make it all
+bun tools/variations.mjs fill --id alpine-valley-glow --kind trim,pixel
+```
+
+| Kind       | What it makes                                                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `outpaint` | Real stills in 21:9, 16:9 and 9:20, and in 4:3 if the original is wide. The image model paints what is around the original |
+| `trim`     | The shapes in between, cut from those. Only painted area is cut away, never the original                                   |
+| `pixel`    | Pixel art stills of every real shape, all in one set of colours                                                            |
+| `live`     | Loops of those stills, for wallpapers that have a recipe                                                                   |
+
+## Photo to pixel art
+
+```bash
+bun tools/pixel.mjs still nature:neon-rain-alley --draft   # look first
+bun tools/pixel.mjs still nature:neon-rain-alley           # save; a whole collection: still nature
+```
+
+Before the first run, say what the photo shows in `tools/pixel/stills.json`, under the id of the wallpaper:
+
+| Field    | Meaning                                                                                      |
+| -------- | -------------------------------------------------------------------------------------------- |
+| `prompt` | What is in the picture and how it should be drawn. Name only what is there                   |
+| `blur`   | Makes the picture this many pixels wide first, so that noise is drawn anew. Try 960          |
+| `seed`   | Another number gives another drawing                                                         |
+| `redraw` | `false` puts the photo on the grid without painting. People always are done this way         |
+| `draw`   | Settings of `tools/pixel/draw.mjs`                                                           |
+| `plain`  | `true` for pictures without nature, such as rooms, ink or empty sky: no leaves are asked for |
+| `shapes` | The same fields for one shape only: `{ "9:20": { "prompt": "…" } }`                          |
+
+Look at **all four** painted shapes in the draft folder (16:9, 21:9, 4:3 and 9:20), next to the photo. The checks see colours, noise and flat areas, but not a plant or water that the model made up. If you find some, describe that shape by itself, with only what is in it, and use `plain`.
+
+If the still had loops, they are made again, because they must begin with the new still.
+
+## Still to live
+
+Makes a loop of the **same** picture. It begins exactly with the still, only the parts you name move, and everything else stays as it is.
+
+```bash
+bun tools/pixel.mjs suggest nature:neon-rain-alley                      # a first recipe
+bun tools/pixel.mjs live nature:neon-rain-alley --draft --shape 16:9    # look, change the recipe, repeat
+bun tools/pixel.mjs live nature:neon-rain-alley                         # save all shapes
+```
+
+1. `suggest` looks for sky, stars, leaves, water and lights, and writes `tools/pixel/recipes/<id>.json`. It is a rough guess. If it finds nothing, the picture stays a still.
+2. Look at `16x9-layers.png` (what may move) and `16x9-motion.png` (how much it moves) in `store/_work/pixel/<id>/`, and at the video in its `draft/`.
+3. Correct the [layers](#layers) and [effects](#effects) in the recipe. Take away what would not move by itself.
+
+A photo goes on showing as the photo; its live pixel art is there to choose. To change that, edit `default` of the item.
+
+## A new scene
+
+```bash
+bun tools/pixel.mjs scene linden-lane --draft
+bun tools/pixel.mjs scene linden-lane
+```
+
+1. Copy `tools/pixel/recipes/linden-lane.json`. Change `id` (same as the file name), `title`, `collection` and `paint`. Describe one wide picture: what is near, in the middle and far away. `around` says what goes on above and below it (`portrait`) and beside it (`landscape`).
+2. Empty `layers` and `effects` and run it with `--draft`. Try other seeds until the still is good. If it looks like a comic, add `redraw` with a `blur` of 160 to 480.
+3. Add [layers](#layers) and [effects](#effects), as for a still.
+
+## Recipes
+
+### Layers
+
+A layer is a part of the picture that may move. It needs one of these:
+
+| Field          | Meaning                                                                         |
+| -------------- | ------------------------------------------------------------------------------- |
+| `find`         | `sky`, `stars`, `bright` (any small light thing), `leaves`, `water` or `lights` |
+| `polygon`      | An outline of `[x, y]`                                                          |
+| `box`, `point` | The image server cuts out the thing in `[x0, y0, x1, y1]`, or at `[x, y]`       |
+| `layer`        | Another layer, which must come before this one                                  |
+| `parts`        | A list of the above, joined                                                     |
+
+These correct it: `within` and `without`, `grow` and `shrink` (art pixels), `notColors` (takes pale sky out of a crown), `seeThrough` (the sky, for trees), and `fade` (movement gets weaker towards the edge; with `pale`, only pale parts move).
+
+Places are fractions of the original scene, the same for all shapes. Exactly 0 or 1 goes on to the edge of every shape; numbers outside that range are places in what was painted around it. Lengths are art pixels of a scene 960 wide.
+
+### Effects
+
+| Effect          | For                                                   |
+| --------------- | ----------------------------------------------------- |
+| `sway`          | Leaves, grass and trees in passing gusts              |
+| `canopy`        | A large tree crown, leaf cluster by leaf cluster      |
+| `clouds`        | Cloud bands that drift a few pixels                   |
+| `swell`         | Waves; foam that runs up a beach and back             |
+| `shimmer`       | Calm water, light on wet stone                        |
+| `ripples`       | Rings of rain drops on water                          |
+| `pour`          | Falling water                                         |
+| `glow`          | Mist, aurora and other light that slowly wanders      |
+| `twinkle`       | Stars                                                 |
+| `meteor`        | A painted shooting star that burns out and comes back |
+| `flicker`       | Lamps and lit windows                                 |
+| `particles`     | Falling leaves, fireflies                             |
+| `litter`        | Leaves on the ground, some skittering                 |
+| `smoke`         | Chimneys                                              |
+| `precipitation` | Rain and snow                                         |
+
+The settings of each are at the top of its file in `tools/pixel/effects/`. A misspelt one is refused.
+
+## Restore a recording
+
+Turns a screen recording of pixel art into a clean live wallpaper, **for your own devices only**: the work in a recording usually belongs to someone else. The recipe stays in `store/`, which git ignores, and needs `"personal": true`.
+
+```bash
+bun tools/restore.mjs store/<collection>/<id>/recipe.json --draft
+bun tools/restore.mjs store/<collection>/<id>/recipe.json
+```
+
+It finds the loop, the border and the art grid by itself, removes the compression noise, and paints only what is missing around the art. A result in which one pixel of the restored art changed is refused.
+
+Recipe fields: `collection`, `recording` (path), `sky` (a box of plain sky), `leaves` (boxes where leaves blow, one per distance), `tree` (`source`: a box with only leaves, `sway`: a box at the cut edge, `moves`: the rows between which the movement fades out), and for each shape `grid`, `scale`, `at` (where the art goes), `prompt`, `seed`, and outlines in art pixels for `tree`, `sway`s and `sky`.
+
+## A live wallpaper from a clip
+
+`bun tools/live.mjs` makes a loop for every wallpaper in `store/` that has a `clip`:
+
+| Field of `clip` | Effect                                                                         |
+| --------------- | ------------------------------------------------------------------------------ |
+| `url`           | **Required.** The source clip, saved as a silent 1920×1080 30 fps H.264 loop   |
+| `start`         | Seconds to skip at the beginning of the clip (default 0)                       |
+| `seconds`       | How much of the clip to use (default: the rest)                                |
+| `crossfade`     | Seconds the end is faded into the start (default 1.5; `0` if it already loops) |
+| `focus`         | `{ "x": 0.5, "y": 0.3 }` moves the crop                                        |
+
+Pick clips in which something moves and the camera stands still. `--overwrite` encodes again. The clips in the committed collections are from [Mixkit](https://mixkit.co/license/#videoFree) under its Stock Video Free License; do not add clips with its Restricted License.
+
+## Wide and tall versions only
+
+`variations.mjs` does this for you. To redo one:
+
+```bash
+bun tools/outpaint.mjs --registry nature --dry-run
+bun tools/outpaint.mjs --registry nature --id aurora-night-sky --overwrite --seed 7 --only portrait
+```
+
+The whole original stays in every version with its own pixels. The model only paints around it, and only the outer 24 pixels are blended. If it misreads a picture, say what continues where on the item: `"scene": { "portrait": "the sky rises far above, and the wet sand continues far below" }`.
+
+## Fix a bad result
+
+| Problem                                     | What to do                                                                 |
+| ------------------------------------------- | -------------------------------------------------------------------------- |
+| The drawing shows things that are not there | Name in `prompt` only what is in the photo, or change `seed`               |
+| It looks like a comic or has thick outlines | Use `blur`, or `"redraw": false`                                           |
+| "is not on the art grid"                    | The still is from an older version. Run `still` again                      |
+| "is too restless", or everything crawls     | Smaller `amount`, `share` or `step`, or a smaller layer                    |
+| "hardly moves"                              | Look at `-layers.png`: the layer probably misses the thing                 |
+| An edge tears or a still thing moves along  | Keep the outline off it, or give the layer a `fade`                        |
+| "Another tool is working in the store"      | Wait for it. The lock of a crashed run is taken over by itself             |
+| The server refuses the key or is away       | See [Before you start](#before-you-start), then run the same command again |
+| I want the old one back                     | Copy its files back from `store/_backups/<date>-<what>/`                   |
+
+## Where files go
 
 ```text
-public/store/               # Lightweight bundled JSON registries (committed, portable HTTPS URLs)
-├── curated.json            # Default registry
-├── celebs.json             # Opt-in registry
-├── surreal.json            # Opt-in registry (surreal geometry)
-├── live.json               # Opt-in registry (video clips)
-└── pixel.json              # Name and icon of the live pixel art; its files are only in store/
+public/store/               # Collections that come with the app (committed, https:// links only)
+├── nature.json  places.json  abstract.json  people.json
+└── nsfw.json               # Opt-in; no tool changes it
 
-store/                      # Local images and local-only registries (gitignored)
-├── <registry>-local.json   # Absolute disk paths (add via Settings)
-├── curated/
-│   ├── <id>-landscape.jpg
-│   └── <id>-portrait.png
-└── celebs/
-    ├── <id>-portrait.jpg
-    └── <id>-landscape.png
+store/                      # Local files (gitignored)
+├── <collection>-local.json # Paths on this computer (add via Settings)
+├── <collection>/<id>/      # One folder per wallpaper
+│   ├── original.*          # The untouched picture
+│   ├── static-real-21x9.*  # <motion>-<style>-<shape>, one file per version
+│   ├── live-real-16x9.mp4
+│   └── source.mp4          # The clip a live version is made from
+├── _work/                  # Drafts, comparison pictures and what the tools remember
+└── _backups/<date>-<what>/ # What was replaced
 ```
 
-> **Important:** Keep `public/store/*.json` portable with `https://` URLs. Registries with absolute paths belong in `store/`. Running the tool on a committed registry (`--registry curated`) leaves it untouched and saves `store/curated-local.json`; later runs keep that copy's settings and add new items. A `-local` suffix is ignored for the image folder, so `store/curated-local.json` uses `store/curated/` and no image is stored twice.
+> **Important:** Keep `public/store/*.json` portable with `https://` URLs. Tools only write to `store/`, and all take their paths from `tools/lib/store.mjs`. Lists in the older format, such as NSFW, keep their files in one folder.
 
-## Live Pixel Art (`tools/pixel.mjs`)
+## How it works
 
-Makes a moving pixel art wallpaper, 1920×1080 and 1080×2400, from one recipe. Only things in the scene move; the camera never does.
+| Folder        | What is in it                                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `lib/`        | Shared: collections, where files go, safe writes and the lock, image server, pictures, video                                    |
+| `variations/` | Works out what is missing and calls the others                                                                                  |
+| `outpaint/`   | Load, plan, paint, join and check                                                                                               |
+| `pixel/`      | `paint` (pictures) → `draw` (grid, colours) → `views` (shapes) → `find`, `layers` → `animate`, `effects/` → `encode` → `verify` |
 
-```bash
-bun tools/pixel.mjs farmhouse-dusk --draft    # look first: everything stays in store/pixel/.work/
-bun tools/pixel.mjs farmhouse-dusk            # save to store/pixel/ and store/pixel-local.json
-bun tools/pixel.mjs --help
-```
+- One art pixel is 2×2 screen pixels in every shape. The scene is painted for 16:9, 21:9, 4:3 and 9:20, and the other shapes are cut from those. All share one set of colours.
+- The model gives the texture; the colours and light of the photo are put back under it.
+- A loop has 12 pictures a second, and all movement is made of whole waves, so it closes exactly.
+- Checks refuse art that is harsh, empty, noisy or not like its photo; shapes that show another scene; and loops that do not close, do not begin with their still, move outside their layers, hardly move or never rest. They cannot judge taste, so look at every result.
+- Do not send a `mask` to the server: its engine crashes on masked requests.
 
-### Stages
-
-| Stage    | Module                        | What it does                                                                                                                                   |
-| -------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Paint    | `lib/image-server.mjs`        | Paints an original scene for each shape                                                                                                        |
-| Pixelize | `palette.mjs`, `pixelize.mjs` | Chooses one palette for both shapes and gives each cell of the 640×360 or 360×800 grid one of its colours                                      |
-| Cut out  | `layers.mjs`                  | Finds the parts that move, by a box, a point or an outline                                                                                     |
-| Animate  | `animate.mjs`, `effects/`     | Draws 12 pictures a second. All motion uses whole waves per loop, so the last picture leads exactly into the first                             |
-| Save     | `encode.mjs`                  | Enlarges every art pixel to 3×3 and saves H.264                                                                                                |
-| Check    | `verify.mjs`                  | Refuses a loop that does not close, colours outside the palette, parts that hardly move, movement elsewhere, and a video that lost its colours |
-
-| Effect          | For                                                                                                   |
-| --------------- | ----------------------------------------------------------------------------------------------------- |
-| `sway`          | Leaves and grass that bend in passing gusts                                                           |
-| `canopy`        | Tree crowns: leaf clusters move one by one and open the dark gaps between them                        |
-| `litter`        | Fallen leaves on the ground: some lie still, others skitter in the gusts, larger and faster when near |
-| `clouds`        | Flat cloud bands that drift slowly                                                                    |
-| `sheen`         | Light that runs over them with the gust                                                               |
-| `particles`     | Falling leaves, leaves sliding on a path, fireflies                                                   |
-| `smoke`         | Chimneys                                                                                              |
-| `flicker`       | Lamps and lit windows                                                                                 |
-| `shimmer`       | Water and wet ground                                                                                  |
-| `precipitation` | Rain and snow                                                                                         |
-
-The settings of each effect are listed at the top of its file.
-
-### Making a new piece
-
-1. Copy `tools/pixel/recipes/farmhouse-dusk.json` and change `id` (the same as the file name), `title`, `seed` and the two prompts. Describe each shape's own composition. Say what is near, in the middle and far away.
-2. Leave `layers` and `effects` empty and run it with `--draft`. Try other seeds until `<shape>-art.png` in `store/pixel/.work/<id>/` is a good still.
-3. Add layers. Positions are fractions of the picture. `<shape>-layers.png` shows them in colour. A layer can only use layers above it. Mark the sky `"flat": true` and use `"seeThrough": "sky"` on trees.
-4. Add effects. `<shape>-motion.png` is bright where things move. Watch the video at full size.
-5. Run it without `--draft`.
-
-Paintings and cut-outs are kept, so only what changed is made again; a run without new ones takes under a minute. If a colour that matters gets lost, such as a lit window, put it in `keepColors`.
-
-- `canopy` cuts its clusters out of the painting, so ask in the prompt for "separate rounded clusters of leaves" with a lit upper edge and dark gaps. If the painting has none, give the effect `colors` and it draws the crown itself.
-- Take pale sky out of a crown's holes with `"notColors": ["#rrggbb"]` on its layer, and name the crown in `behind` of `clouds`.
-- `clouds` keeps the 8-second loop: two copies of the sky drift half a loop apart and take turns, changing over in small pieces at the cloud edges. Clouds therefore move a few pixels and never cross the picture.
-
-A wallpaper with `portraitVideo` plays that on phones; `video` is used where it is missing.
-
-## Restore (`tools/restore.mjs`)
-
-Turns a screen recording of pixel art into a clean live wallpaper **for your own devices only**. The recipe must be in `store/`, which git ignores, and needs `"personal": true`. Nothing from it goes into `public/store` or a release: the work in a recording usually belongs to someone else.
-
-```bash
-bun tools/restore.mjs store/pixel/personal/<id>.json --draft    # look first, in store/pixel/.work/<id>/draft/
-bun tools/restore.mjs store/pixel/personal/<id>.json            # save to store/pixel/ and store/pixel-local.json
-```
-
-| Stage   | Module                                         | What it does                                                                                            |
-| ------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Restore | `restore.mjs`                                  | Finds the loop, its pictures, the border and the art grid by itself, then removes the compression noise |
-| Paint   | `extend.mjs`, `lib/image-server.mjs`           | Paints only what is missing around the art, in the art's own grid and colours                           |
-| Move    | `foliage.mjs`, `carry.mjs`, `effects/sway.mjs` | Completes a cut-off tree with its own moving leaves, and carries leaves on across the edges             |
-| Check   | `extend.mjs`, `verify.mjs`                     | Refuses a result in which a single pixel of the restored art changed                                    |
-
-Recipe fields: `recording` (path), `sky` (a box of plain sky in the art), `leaves` (boxes where leaves blow, one per distance), `tree` (`source`: a box with only leaves, `sway`: a box at the cut edge, `moves`: the rows between which the movement fades out), and for each shape `grid`, `scale`, `at` (where the art goes), `prompt`, `seed`, and outlines in art pixels for `tree`, `sway`s and `sky`. Every art pixel becomes `scale`×`scale` pixels, so a tall piece can need a video that is larger than 1080p on a wide screen.
-
-## Live Pipeline (`tools/live.mjs`)
-
-Reads `public/store/live.json` (or `store/live.json`), saves assets into `store/live/` and writes `store/live-local.json`. It needs `ffmpeg`: `FFMPEG`, else `tools/bin/ffmpeg.exe` on Windows, else the one on `PATH`. No image API is used.
-
-| Item field   | Effect                                                                         |
-| ------------ | ------------------------------------------------------------------------------ |
-| `video`      | **Required.** The source clip, saved as a silent 1920×1080 30 fps H.264 loop   |
-| `start`      | Seconds to skip at the beginning of the clip (default 0)                       |
-| `seconds`    | How much of the clip to use (default: the rest)                                |
-| `crossfade`  | Seconds the end is faded into the start (default 1.5; `0` if it already loops) |
-| `focus`      | `{ "x": 0.5, "y": 0.3 }` moves the crop                                        |
-| `sourcePage` | Where the clip comes from, with `author`, `license` and `licenseUrl`           |
-
-The poster and the portrait still are the loop's first frame. Pick clips where something in the scene moves and the camera stands still; a still image is never animated. Downloads are kept as `<id>-source.mp4`. Items whose loop fails are left out of the output. `--overwrite` encodes again.
-
-The committed `live.json` only links to its clips. They are from [Mixkit](https://mixkit.co/license/#videoFree) under its Stock Video Free License; do not add clips marked with its Restricted License.
-
-## Outpaint Pipeline (`tools/outpaint.mjs`)
-
-Makes a wide (1920×1080) and a tall (1080×2400) version of every wallpaper. **Nothing is ever cropped:** the whole original stays in both versions, scaled evenly and with its own pixels. The image model only adds what is missing around it. An original that already has the shape of a screen is used as it is.
-
-It needs `ffmpeg` and `ffprobe` on `PATH`, and the image server.
-
-### Stages
-
-Each stage is a module in `tools/outpaint/`, with tests in `tools/outpaint/__tests__/`.
-
-| Stage | Module                          | What it does                                                                                                                                                                      |
-| ----- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Load  | `source.mjs`, `lib/raster.mjs`  | Reads PNG, JPEG, WebP or AVIF by content, not by name. Turns photos upright (EXIF) and fills transparency. Refuses broken files, files over 50 MB and sides under 64 px           |
-| Plan  | `plan.mjs`                      | Fits the whole original on the screen shape, centred, with plain bars where something is missing. Refuses originals that would fill under 10% of the screen                       |
-| Paint | `lib/image-server.mjs`          | Asks the model to replace the bars. The model is fixed: `minimax-h3-image-33.1b-q3-k-m-uncensored`                                                                                |
-| Join  | `composite.mjs`                 | Lines the model's picture up with the original, fits its colours to it, and puts the original's pixels back. Only the outer 24 px next to an added part are blended               |
-| Check | `verify.mjs`                    | Rejects unfilled bars, lost colours, a moved or changed original, a visible seam or a wrong size, and confirms the original's pixels are identical. A rejected picture is retried |
-| Save  | `lib/files.mjs`, `pipeline.mjs` | Backs up what is replaced, writes each file in one step, and updates the registry once both versions of a wallpaper are ready                                                     |
-
-If every try fails, the old version and its registry entry stay as they are, and the run ends with exit code 1. An interrupted run carries on where it stopped: finished versions are listed in `store/<registry>/.outpaint.json` and are only made again if the original, the size or the pipeline version changes. Replaced files go to `store/_removed-<date>-outpaints/`.
-
-NSFW and live wallpapers are always left alone.
-
-### Usage
-
-```bash
-bun tools/outpaint.mjs --registry curated --dry-run     # show what would be made
-bun tools/outpaint.mjs --registry curated               # make what is missing
-bun tools/outpaint.mjs --registry curated --id aurora-night-sky --overwrite
-bun tools/outpaint.mjs --bulk                           # every registry in store/
-bun tools/outpaint.mjs --help                           # all options
-```
-
-`RUNE_API_KEY` is read from the environment or `.env` and is never printed. `OUTPAINT_API_BASE`, `OUTPAINT_LANDSCAPE_SIZE`, `OUTPAINT_PORTRAIT_SIZE` and `OUTPAINT_TIMEOUT_MS` set the defaults of the matching options.
-
-A picture takes about 2 minutes on an RTX 5060 Ti (16 GB), whatever its size.
-
-Look at new pictures before using them: the checks cannot judge taste, or a soft change of tone. For a different result, run the item again with `--overwrite --seed <n>`, and `--only portrait` to keep the wide one. If the model misreads a picture, say what continues where with a `"scene"` on its registry item, for example `"scene": { "portrait": "the sky rises far above, and the wet sand continues far below" }`, and run it again. Only that shape is made again. Titles are not sent, because some do not describe their picture.
-
-### Notes
-
-- Do not send a `mask` to the server: its engine crashes on masked H3 requests. Telling the model to keep the photo unchanged does not work either, as it then keeps the bars too.
-- The tall version is made for 9:20 phones. A shorter 9:16 phone trims only the top and bottom.
-- To use a registry in MFrame, paste the path of `store/<name>-local.json` in **Settings → Registries**.
+Tests are in `__tests__/` beside each part: `vp test run tools`.
