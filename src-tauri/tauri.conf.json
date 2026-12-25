@@ -52,9 +52,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg1QjI3QUEyMDlCNjNDNTUKUldSVlBMWUpvbnF5aFk3elpHRXhkenpvU0Q2bktyZmFZazVWNkh6dC9iK2Jna3FWRTVhT1hESzYK",
-      "endpoints": [
-        "https://github.com/shba007/mframe/releases/latest/download/latest.json"
-      ]
+      "endpoints": ["https://github.com/shba007/mframe/releases/latest/download/latest.json"]
     }
   }
 }
