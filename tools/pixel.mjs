@@ -18,6 +18,7 @@ import {
   findJobs,
   makeLive,
   makeStills,
+  onlyShape,
   publish,
   suggestRecipe,
 } from './pixel/convert.mjs'
@@ -38,7 +39,7 @@ const HELP = `MFrame Pixel Art
 <which> is a wallpaper, such as nature:neon-rain-alley, or a whole collection, such as nature.
 
   --draft             Look first: everything stays in store/_work/pixel/<id>/draft/
-  --shape <16:9>      With "live --draft": only this shape, to see it sooner
+  --shape <16:9>      With --draft: only this shape, still and moving, to see it sooner
   --api-base <url>    (default: http://127.0.0.1:8081/v1)
   --timeout-ms <n>    Longest wait for one picture (default: 600000)
 
@@ -46,14 +47,16 @@ People are never repainted and never move. NSFW is skipped.
 `
 
 /** A scene that is painted for its recipe. */
-async function makeScene(id, { draft, server }) {
+async function makeScene(id, { draft, shape, server }) {
   const recipe = loadRecipe(id)
   if (!isScene(recipe)) throw new Error('its recipe moves a wallpaper; use "live"')
   const work = pixelWorkDir(id)
   const context = { work, outDir: path.join(work, 'draft'), server, log: console.log }
-  const pictures = await paintAround(await paintMaster(recipe, context), recipe, context)
+  const shapes = onlyShape(shape, draft)
+  const master = await paintMaster(recipe, context)
+  const pictures = await paintAround(master, recipe, context, shapes)
   const piece = drawPiece({ pictures, own: PAINTED['16:9'], draw: recipe.draw }, context)
-  const versions = await animatePiece(piece, recipe, {}, context)
+  const versions = await animatePiece(piece, recipe, { aspects: shapes }, context)
   if (draft) return console.log(`  look at it in ${context.outDir}`)
   const saved = publish(versions, itemDir(recipe.collection, id), path.join(recipe.collection, id))
   const file = localCollection(recipe.collection)

@@ -18,6 +18,7 @@ import { decodeLoop, encodeLoop, enlarge } from './pixel/encode.mjs'
 import { checkUntouched, drawCanvas, extend, planCanvas } from './pixel/extend.mjs'
 import { buildPalette } from './pixel/palette.mjs'
 import { describe } from './pixel/pipeline.mjs'
+import { mend } from './pixel/mend.mjs'
 import { readRecording, restore } from './pixel/restore.mjs'
 import { checkClose } from './pixel/verify.mjs'
 
@@ -35,12 +36,17 @@ Cleans up a screen recording of pixel art and carries it on to fill the screen.
 /** The clean art, kept in the work folder because finding it takes half a minute. */
 function loadClip(recipe, work, log) {
   const file = path.resolve(ROOT, recipe.recording)
-  const code = fs.readFileSync(path.join(ROOT, 'tools/pixel/restore.mjs'))
-  const key = sha256(Buffer.concat([fs.readFileSync(file), code])).slice(0, 10)
+  const code = ['restore', 'seamless', 'smooth'].map((n) =>
+    fs.readFileSync(path.join(ROOT, `tools/pixel/${n}.mjs`)),
+  )
+  const pictures = recipe.seamless ?? 0
+  const key = sha256(
+    Buffer.concat([fs.readFileSync(file), ...code, Buffer.from([pictures])]),
+  ).slice(0, 10)
   const cache = path.join(work, `clip-${key}`)
   if (!fs.existsSync(`${cache}.json`)) {
     log('  restoring the recording…')
-    const { frames, usual, grid, ...clip } = restore(readRecording(file))
+    const { frames, usual, grid, ...clip } = restore(readRecording(file), pictures)
     writeAtomic(`${cache}.rgb`, Buffer.concat([usual, ...frames]))
     writeAtomic(`${cache}.json`, JSON.stringify({ ...clip, grid, count: frames.length }))
   }
@@ -48,11 +54,29 @@ function loadClip(recipe, work, log) {
   const bytes = fs.readFileSync(`${cache}.rgb`)
   const size = clip.width * clip.height * 3
   const picture = (i) => bytes.subarray(i * size, (i + 1) * size)
+  const frames = Array.from({ length: clip.count }, (_, k) => picture(k + 1))
+  const whole = trimmed(mend({ ...clip, usual: picture(0), frames }, recipe.patches), recipe.trim)
+  // Where much moves, what is usual is a blur; one picture of the clip is a better guide.
+  const median = whole.usual
   return {
-    ...clip,
-    usual: picture(0),
-    frames: Array.from({ length: clip.count }, (_, k) => picture(k + 1)),
+    ...whole,
+    median,
+    usual: recipe.still === undefined ? median : whole.frames[recipe.still],
   }
+}
+
+/** Leaves out columns or rows at the edges: [left, top, right, bottom]. */
+function trimmed(clip, [left, top, right, bottom] = [0, 0, 0, 0]) {
+  const [width, height] = [clip.width - left - right, clip.height - top - bottom]
+  if (width === clip.width && height === clip.height) return clip
+  const cut = (picture) =>
+    Buffer.concat(
+      Array.from({ length: height }, (_, y) => {
+        const from = ((y + top) * clip.width + left) * 3
+        return picture.subarray(from, from + width * 3)
+      }),
+    )
+  return { ...clip, width, height, usual: cut(clip.usual), frames: clip.frames.map(cut) }
 }
 
 async function loadPainting(shape, clip, plan, { work, server, name, log }) {

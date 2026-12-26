@@ -4,8 +4,10 @@
  * texture, and the picture it was made from always gives the colours and the light.
  */
 import { resizeImage } from '../lib/raster.mjs'
+import { addGlow, gather, liftLines, shiftHues, snapEdges } from './light.mjs'
 import { buildPalette, toLab, toRgb } from './palette.mjs'
 import { flatten, removeSpecks, toGrid } from './pixelize.mjs'
+import { soften } from './soften.mjs'
 
 /** Screen pixels per art pixel, the same in every shape and every piece. */
 export const SCALE = 2
@@ -23,9 +25,14 @@ export const DEFAULTS = {
   /** Patches of fewer pixels than this join the colour around them, unless they stand out. */
   smallest: 3,
   /** Mean light and dark within a small area. Higher looks harsh, lower looks empty. */
-  contrast: 0.055,
+  contrast: 0.075,
+  /** How far each area of a repainted picture goes back to its former colours, from 0 to 1. */
+  match: 0.4,
   seed: 1,
 }
+
+/** How much of each step in `light.mjs` a repainted picture gets, from 0 to 1. */
+export const LIGHT = { clumps: 0.4, hues: 0.6, glow: 0.5, snap: 1, lines: 0 }
 
 const toPlanes = ({ data }) => {
   const count = data.length / 3
@@ -48,31 +55,6 @@ const toBytes = (planes) => {
   return out
 }
 
-/** Mean of a square around every value, in one plane. */
-export function soften(plane, w, h, radius) {
-  const pass = (from, along, across, step, turn) => {
-    const out = new Float32Array(from.length)
-    for (let j = 0; j < across; j++) {
-      let sum = 0
-      let n = 0
-      for (let i = 0; i < Math.min(radius, along); i++, n++) sum += from[j * turn + i * step]
-      for (let i = 0; i < along; i++) {
-        if (i + radius < along) {
-          sum += from[j * turn + (i + radius) * step]
-          n++
-        }
-        if (i - radius - 1 >= 0) {
-          sum -= from[j * turn + (i - radius - 1) * step]
-          n--
-        }
-        out[j * turn + i * step] = sum / n
-      }
-    }
-    return out
-  }
-  return pass(pass(plane, w, h, 1, w), h, w, w, 1)
-}
-
 /** Mean spread of lightness in 16 × 16 squares: how much is going on in a small area. */
 export function localContrast(plane, w, h) {
   let [sum, count] = [0, 0]
@@ -88,6 +70,17 @@ export function localContrast(plane, w, h) {
       sum += Math.sqrt(Math.max(0, b / 256 - (a / 256) ** 2))
     }
   return sum / count
+}
+
+/**
+ * How much of the detail is in clumps of 4 to 16 pixels, against single pixels. A photo on the
+ * art grid has about 1. The same picture drawn as pixel art has more.
+ */
+export function clumping(light, w, h) {
+  const twice = (radius) => soften(soften(light, w, h, radius), w, h, radius)
+  const [single, clump, wide] = [1, 2, 8].map(twice)
+  const spread = (a, b) => Math.sqrt(a.reduce((sum, v, i) => sum + (v - b[i]) ** 2, 0) / a.length)
+  return spread(clump, wide) / Math.max(1e-6, spread(light, single))
 }
 
 /** Means of `planes` over the neighbours that have the colour of the pixel itself in `guide`. */
@@ -139,9 +132,14 @@ function trustInside(pictures, w, h, radius) {
  * Puts the colours and the light of `source` under the fine detail of `painted`. The model
  * keeps every shape in place but makes woods greener and shadows blacker than they were.
  */
-export function matchColors(painted, source, grid, contrast = DEFAULTS.contrast) {
+export function matchColors(painted, source, grid, settings = {}) {
+  const { contrast, match, clumps, hues, glow, snap, lines, lamps } = {
+    ...DEFAULTS,
+    ...LIGHT,
+    ...settings,
+  }
   const { width: w, height: h } = grid
-  const own = toPlanes(resizeImage(painted, w, h))
+  const own = snapEdges(toPlanes(resizeImage(painted, w, h)), w, h, snap)
   const wanted = toPlanes(resizeImage(source, w, h))
   const off = own.map((plane, c) => plane.map((v, i) => wanted[c][i] - v))
   // Slightly soft, so that stars and twigs belong to what is around them.
@@ -149,7 +147,12 @@ export function matchColors(painted, source, grid, contrast = DEFAULTS.contrast)
   const guide = own.map((plane) => soften(plane, w, h, size))
   const trust = trustInside([own, wanted], w, h, size * 2)
   const means = meanOfAlike(guide, [...off, ...own], trust, w, h, size * 15)
-  const [shift, base] = [means.slice(0, 3), means.slice(3)]
+  const base = means.slice(3)
+  // The picture as a whole goes all the way back, so its mood stays. Single areas do not.
+  const shift = means.slice(0, 3).map((plane) => {
+    const all = plane.reduce((sum, v) => sum + v, 0) / plane.length
+    return plane.map((v) => all + match * (v - all))
+  })
   const mix = (share) =>
     own[0].map((v, i) =>
       Math.max(0, Math.min(1, base[0][i] + share * (v - base[0][i]) + shift[0][i])),
@@ -159,9 +162,18 @@ export function matchColors(painted, source, grid, contrast = DEFAULTS.contrast)
   while (share > 0.55 && localContrast(mix(share), w, h) > most) share -= 0.05
   const planes = [
     mix(share),
-    ...[1, 2].map((c) => own[c].map((v, i) => base[c][i] + 0.55 * (v - base[c][i]) + shift[c][i])),
+    ...[1, 2].map((c) => {
+      const kept = 1 - 0.45 * match
+      return own[c].map((v, i) => base[c][i] + kept * (v - base[c][i]) + shift[c][i])
+    }),
   ]
-  return { width: w, height: h, data: toBytes(planes) }
+  planes[0] = gather(planes[0], w, h, clumps)
+  const lit = liftLines(shiftHues(planes, w, h, hues), wanted, w, h, lines)
+  return {
+    width: w,
+    height: h,
+    data: toBytes(addGlow(lit, w, h, glow, lamps)),
+  }
 }
 
 /** Evens out close tones next to each other, never across an edge. */

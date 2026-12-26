@@ -55,7 +55,8 @@
       "streak": [2.5, 26],
       "travel": [0, 860],
       "step": 0.045,
-      "share": 0.5
+      "share": 0.5,
+      "always": true
     },
     {
       "type": "pour",
@@ -64,7 +65,8 @@
       "streak": [70, 46],
       "travel": [960, 0],
       "step": 0.025,
-      "share": 0.6
+      "share": 0.6,
+      "always": true
     }
   ]
 }

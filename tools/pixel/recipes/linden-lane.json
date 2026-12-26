@@ -16,6 +16,9 @@
     "style": "Very fine, highly detailed pixel art, about 640 pixels tall: tiny square pixels, rich small texture in leaves, grass, stone, bark and water, soft natural light, gentle low contrast, many close muted tones, broad skies in a few soft flat bands with ragged edges. No people, no text, no border.",
     "prompt": "A quiet country lane in early autumn, seen from standing height. A pale sandy gravel road with soft tree shade and scattered small fallen leaves runs from the bottom left into the distance on the left. Low dry-stone walls and long olive grass line the road. On the right, behind the wall, stands one large old linden tree with a natural, slightly uneven crown: thousands of tiny leaves in irregular overlapping masses, sunlit yellow-green at the upper left, deep green in the shade at the lower right, small gaps where the sky and dark branches show, a thick trunk visible below. The sky is above the whole crown. Far away on the left stand a small old stone barn with a slate roof and some russet bushes, then low hazy hills. Soft afternoon light from the upper left, hazy pale grey-blue and warm cream sky with thin streaky clouds. Muted olive, ochre, sage and warm stone colours."
   },
+  "redraw": {
+    "prompt": "It shows one great leafy tree in warm evening light beside a low stone wall and a pale lane, with a hedge and a barn far away and a wide sky with thin clouds."
+  },
   "around": {
     "portrait": "the hazy grey-blue and cream sky with thin streaky clouds goes on far upwards; the pale sandy gravel road with small fallen leaves and the olive grass at its sides go on far downwards towards the viewer",
     "landscape": "the hazy sky, the low dry-stone wall, the olive grass and far low hills go on to both sides; no second tree"

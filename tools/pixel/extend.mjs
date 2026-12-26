@@ -5,11 +5,14 @@
  */
 import { compose } from '../outpaint/composite.mjs'
 import { resizeImage } from '../lib/raster.mjs'
+import { brightSpots, echo, leaningTree, nightSky, outlineMask } from './beyond.mjs'
 import { drawCarried, findCrossings } from './carry.mjs'
+import { EFFECTS } from './effects/index.mjs'
 import { sway } from './effects/sway.mjs'
 import { enlarge, toRgbBytes } from './encode.mjs'
 import { growTree, isLeaf, measureSway } from './foliage.mjs'
 import { fillBehind, grow, polygonMask } from './layers.mjs'
+import { makeWind } from './motion.mjs'
 import { Palette, buildPalette } from './palette.mjs'
 import { flatten, removeSpecks, toGrid } from './pixelize.mjs'
 import { random, seedFor } from './random.mjs'
@@ -302,10 +305,12 @@ export function extend(clip, recipe, shape, painted, plan) {
     }
   }
   // Other trees lean in the same gusts, each a moment earlier the further right it stands.
-  const lean = measureSway(clip, recipe.tree.sway)
+  const lean = recipe.tree ? measureSway(clip, recipe.tree.sway) : [[0, 0]]
   const most = Math.max(1, ...lean.map(([dx]) => Math.abs(dx)))
+  const gusts = makeWind({ gusts: 2 })
   const wind = (x, _, t) => {
     const early = Math.round((x - ax - w) / 30)
+    if (!recipe.tree) return gusts(x, _, t)
     return lean[(((Math.floor(t * count + 1e-6) + early) % count) + count) % count][0] / most
   }
   const others = (shape.sways ?? []).map(({ outline, ...settings }, n) => {
@@ -318,8 +323,23 @@ export function extend(clip, recipe, shape, painted, plan) {
     const scene = { width: W, height: H, art: pixels, wind, layer: () => mask }
     return sway({ ...scene, seed: seedFor(recipe.seed ?? 1, `sway${n}`) }, settings)
   })
+  // What the model painted twice, such as a second reflection, gives way to what is next to it.
+  for (const { box, by } of shape.covers ?? [])
+    boxMask(W, H, [box]).forEach((on, i) => on && (pixels[i] = pixels[i + by[1] * W + by[0]]))
+  const trees = (shape.trees ?? []).map((one) => leaningTree(clip, shape, { pixels, palette }, one))
+  const behind = pixels.slice()
+  for (const lean of trees) lean.behind.forEach((c, i) => lean.tree[i] && (behind[i] = c))
+  const night = shape.night && nightSky(clip, shape, { pixels: behind, palette }, shape.night)
+  const waters = (shape.echoes ?? []).map((one) => echo(clip, shape, { pixels, palette }, one))
+  const parts = (shape.effects ?? []).map(({ effect, outline, bright, ...settings }, n) => {
+    if (!EFFECTS[effect]) throw new Error(`there is no effect "${effect}"`)
+    let mask = outlineMask(outline, W, H)
+    if (bright) mask = brightSpots(mask, { width: W, height: H, pixels, palette }, bright)
+    const scene = { width: W, height: H, art: pixels, palette, wind, layer: () => mask }
+    return EFFECTS[effect]({ ...scene, seed: seedFor(recipe.seed ?? 1, `${effect}${n}`) }, settings)
+  })
   const edges = [ax > 0 && 'left', ax + w < W && 'right', ay > 0 && 'top'].filter(Boolean)
-  const flows = recipe.leaves.map(({ boxes, minus = [], ...settings }) => {
+  const flows = (recipe.leaves ?? []).map(({ boxes, minus = [], ...settings }) => {
     const out = boxMask(w, h, minus)
     const zone = boxMask(w, h, boxes).map((on, i) => (on && !out[i] ? 1 : 0))
     return findCrossings(clip, zone, { ...settings, edges })
@@ -342,7 +362,17 @@ export function extend(clip, recipe, shape, painted, plan) {
   const draw = (k) => {
     const index = pixels.slice()
     for (const move of others) move(index, k / count)
+    for (const part of parts) part(index, k / count)
+    for (const lean of trees) lean.draw(index, k)
     const out = toRgbBytes(index, palette)
+    // Stars that twinkle and trees that lean go over the new sky as they went over the painted.
+    night?.area.forEach((on, i) => {
+      if (!on) return
+      const [now, then] = [palette.rgb[index[i]], palette.rgb[behind[i]]]
+      for (let c = 0; c < 3; c++)
+        out[i * 3 + c] = Math.max(0, Math.min(255, night.rgb[i * 3 + c] + now[c] - then[c]))
+    })
+    for (const water of waters) water(out, k)
     tree?.draw(out, k)
     for (const flow of flows)
       drawCarried(flow, k, room, (x, y, r, g, b) => {

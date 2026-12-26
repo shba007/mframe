@@ -12,20 +12,8 @@
       "orientation": "universal",
       "dimensions": "1920Ãƒâ€”1280",
       "category": "NSFW",
-      "tags": [
-        "NSFW",
-        "Pooja Hegde",
-        "Indian",
-        "bikini",
-        "garden"
-      ],
-      "palette": [
-        "#a0a040",
-        "#808020",
-        "#604000",
-        "#606000",
-        "#a08020"
-      ],
+      "tags": ["NSFW", "Pooja Hegde", "Indian", "bikini", "garden"],
+      "palette": ["#a0a040", "#808020", "#604000", "#606000", "#a08020"],
       "url": "nsfw-38773-landscape.jpg",
       "variants": {
         "landscape": "nsfw-38773-landscape.jpg",
@@ -40,20 +28,8 @@
       "orientation": "universal",
       "dimensions": "1920Ãƒâ€”1315",
       "category": "NSFW",
-      "tags": [
-        "NSFW",
-        "Nargis Fakhri",
-        "Indian",
-        "lace",
-        "see-through"
-      ],
-      "palette": [
-        "#202020",
-        "#404040",
-        "#000000",
-        "#a0c0c0",
-        "#606060"
-      ],
+      "tags": ["NSFW", "Nargis Fakhri", "Indian", "lace", "see-through"],
+      "palette": ["#202020", "#404040", "#000000", "#a0c0c0", "#606060"],
       "url": "nsfw-23517-landscape.jpg",
       "variants": {
         "landscape": "nsfw-23517-landscape.jpg",
@@ -68,19 +44,8 @@
       "orientation": "universal",
       "dimensions": "3500×2393",
       "category": "nsfw",
-      "tags": [
-        "nude",
-        "redhead",
-        "window",
-        "tits"
-      ],
-      "palette": [
-        "#000000",
-        "#202020",
-        "#404040",
-        "#606060",
-        "#200000"
-      ],
+      "tags": ["nude", "redhead", "window", "tits"],
+      "palette": ["#000000", "#202020", "#404040", "#606060", "#200000"],
       "url": "nsfw-38831-landscape.jpg",
       "variants": {
         "landscape": "nsfw-38831-landscape.jpg",
@@ -95,19 +60,8 @@
       "orientation": "universal",
       "dimensions": "6000×4000",
       "category": "nsfw",
-      "tags": [
-        "nude",
-        "blonde",
-        "erotic",
-        "open legs"
-      ],
-      "palette": [
-        "#e0e0e0",
-        "#e0c0a0",
-        "#e0c0c0",
-        "#c0a080",
-        "#e0e0c0"
-      ],
+      "tags": ["nude", "blonde", "erotic", "open legs"],
+      "palette": ["#e0e0e0", "#e0c0a0", "#e0c0c0", "#c0a080", "#e0e0c0"],
       "url": "nsfw-38829-landscape.jpg",
       "variants": {
         "landscape": "nsfw-38829-landscape.jpg",
@@ -122,19 +76,8 @@
       "orientation": "universal",
       "dimensions": "1920×1280",
       "category": "nsfw",
-      "tags": [
-        "nude",
-        "brunette",
-        "playboy",
-        "heels"
-      ],
-      "palette": [
-        "#c0c0c0",
-        "#604020",
-        "#a0a0a0",
-        "#806040",
-        "#c0a0a0"
-      ],
+      "tags": ["nude", "brunette", "playboy", "heels"],
+      "palette": ["#c0c0c0", "#604020", "#a0a0a0", "#806040", "#c0a0a0"],
       "url": "nsfw-38816-landscape.jpg",
       "variants": {
         "landscape": "nsfw-38816-landscape.jpg",
@@ -149,19 +92,8 @@
       "orientation": "universal",
       "dimensions": "2406×1581",
       "category": "nsfw",
-      "tags": [
-        "nude",
-        "erotic",
-        "short hair",
-        "navel"
-      ],
-      "palette": [
-        "#406020",
-        "#204020",
-        "#e0a080",
-        "#808080",
-        "#c08060"
-      ],
+      "tags": ["nude", "erotic", "short hair", "navel"],
+      "palette": ["#406020", "#204020", "#e0a080", "#808080", "#c08060"],
       "url": "nsfw-38813-landscape.jpg",
       "variants": {
         "landscape": "nsfw-38813-landscape.jpg",
@@ -176,19 +108,8 @@
       "orientation": "universal",
       "dimensions": "2560×1920",
       "category": "nsfw",
-      "tags": [
-        "nude",
-        "asian",
-        "dark hair",
-        "big tits"
-      ],
-      "palette": [
-        "#208060",
-        "#206040",
-        "#c0e0e0",
-        "#608060",
-        "#202020"
-      ],
+      "tags": ["nude", "asian", "dark hair", "big tits"],
+      "palette": ["#208060", "#206040", "#c0e0e0", "#608060", "#202020"],
       "url": "nsfw-38812-landscape.jpg",
       "variants": {
         "landscape": "nsfw-38812-landscape.jpg",
@@ -203,19 +124,8 @@
       "orientation": "universal",
       "dimensions": "6720×4237",
       "category": "nsfw",
-      "tags": [
-        "erotic",
-        "red lingerie",
-        "forest",
-        "stockings"
-      ],
-      "palette": [
-        "#002020",
-        "#000000",
-        "#002000",
-        "#204020",
-        "#004020"
-      ],
+      "tags": ["erotic", "red lingerie", "forest", "stockings"],
+      "palette": ["#002020", "#000000", "#002000", "#204020", "#004020"],
       "url": "nsfw-38805-landscape.jpg",
       "variants": {
         "landscape": "nsfw-38805-landscape.jpg",
@@ -230,19 +140,8 @@
       "orientation": "universal",
       "dimensions": "3000×2001",
       "category": "nsfw",
-      "tags": [
-        "nude",
-        "tattoo",
-        "swimming pool",
-        "wet"
-      ],
-      "palette": [
-        "#202020",
-        "#000000",
-        "#404040",
-        "#202000",
-        "#606060"
-      ],
+      "tags": ["nude", "tattoo", "swimming pool", "wet"],
+      "palette": ["#202020", "#000000", "#404040", "#202000", "#606060"],
       "url": "nsfw-38788-landscape.jpg",
       "variants": {
         "landscape": "nsfw-38788-landscape.jpg",
@@ -257,19 +156,8 @@
       "orientation": "universal",
       "dimensions": "2739×1826",
       "category": "nsfw",
-      "tags": [
-        "topless",
-        "stockings",
-        "garter belt",
-        "heels"
-      ],
-      "palette": [
-        "#000000",
-        "#200000",
-        "#202020",
-        "#202000",
-        "#404040"
-      ],
+      "tags": ["topless", "stockings", "garter belt", "heels"],
+      "palette": ["#000000", "#200000", "#202020", "#202000", "#404040"],
       "url": "nsfw-38835-landscape.jpg",
       "variants": {
         "landscape": "nsfw-38835-landscape.jpg",
@@ -284,19 +172,8 @@
       "orientation": "universal",
       "dimensions": "2400×1601",
       "category": "nsfw",
-      "tags": [
-        "nude",
-        "brunette",
-        "heels",
-        "spread legs"
-      ],
-      "palette": [
-        "#c0a080",
-        "#406060",
-        "#a08060",
-        "#c0a0a0",
-        "#806040"
-      ],
+      "tags": ["nude", "brunette", "heels", "spread legs"],
+      "palette": ["#c0a080", "#406060", "#a08060", "#c0a0a0", "#806040"],
       "url": "nsfw-38735-landscape.jpg",
       "variants": {
         "landscape": "nsfw-38735-landscape.jpg",

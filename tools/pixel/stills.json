@@ -1,44 +1,81 @@
 {
   "neon-rain-alley": {
-    "blur": 960,
-    "prompt": "A clear night over snowy mountains: many small sharp stars, a milky way, one shooting star, smooth blue-grey snow slopes in shade with a few dark rocks. Below, a dark blue-black wood seen from very far away: thousands of tiny tree tops, all equally small down to the bottom edge. No large or near trees. No outlines."
+    "prompt": "It shows a clear night over snowy mountains: many small stars, a pink and violet milky way, one thin shooting star, blue-grey snow slopes, and a dark wood seen from very far away, thousands of tiny tree tops, all equally small down to the bottom edge.",
+    "light": {
+      "match": 0.65,
+      "lines": 1
+    },
+    "plain": true,
+    "seed": 11
   },
   "live-forest-waterfall": {
-    "prompt": "A waterfall in a green wood: wet dark rock with clear light and shade, fine leaves and moss, falling water in thin bright and grey strands, soft mist."
+    "prompt": "It shows a broad white veil of water that falls from the top edge of the picture over dark wet rock: falling water in thin pale strands, soft white mist, green moss on the rock, and a green wood at the right.",
+    "light": {
+      "match": 0.65
+    }
   },
   "ocean-shore-nocturne": {
-    "prompt": "A tropical beach at sunrise: small soft clouds in clear flat steps of colour, a low sun on the horizon, turquoise water with fine rows of waves, a crisp white lace of foam, and smooth wet sand that mirrors the light."
+    "prompt": "It shows a tropical beach at sunrise: small soft clouds, a hazy low sun on the horizon, palms far away, turquoise water with fine rows of waves, thin see-through water that fades into the wet sand with a little pale foam, and smooth sand that mirrors the light.",
+    "seed": 11,
+    "light": {
+      "match": 0.7,
+      "lines": 1
+    },
+    "shapes": {
+      "9:20": {
+        "prompt": "It shows large soft evening clouds, peach and grey, in a clear teal and blue sky, a hazy low sun on the horizon, a narrow band of turquoise sea with fine waves, a thin line of pale foam, and wide smooth wet sand.",
+        "plain": true,
+        "seed": 7
+      }
+    }
   },
   "emerald-forest-mist": {
-    "prompt": "A dark wood in the morning: straight tall trunks, fine separate leaves on twigs and ferns that catch the light, pale mist and light between the trees at the right."
+    "prompt": "It shows a wood in the morning: tall trunks, young trees with thin twigs, and a floor covered from edge to edge in low green plants.",
+    "light": {
+      "match": 0.7
+    }
   },
   "alpine-valley-glow": {
-    "prompt": "A wide mountain valley at dawn: pale blue cliffs behind haze, dark fir trees with fine clear tips, a shallow river with thin flat streaks of light, dark stones, and long blades of grass in front."
+    "prompt": "A wide mountain valley at dawn: pale blue cliffs behind haze, dark fir trees with fine clear tips, a shallow river with thin flat streaks of light, dark stones, and long blades of grass in front.",
+    "light": {
+      "match": 0.65
+    }
   },
   "deep-teal-canyon": {
     "prompt": "A wide mountain valley by day: snowy peaks with clear light and shade, fluffy clouds in clear steps, dark fir trees with fine branches, a hilly wood and light green shrubs."
   },
   "aurora-night-sky": {
-    "prompt": "A northern night: many small sharp stars, one bright blue star, a purple and green aurora in soft tall rays, a dark ridge with bare shrubs, and smooth blue snow."
+    "prompt": "It shows a northern night: many small stars, one bright blue star at the left, a violet and green aurora in soft tall rays, a dark hill with a few bare shrubs at the right, and smooth empty blue snow in front.",
+    "light": {
+      "match": 0.65,
+      "lines": 1
+    },
+    "plain": true
   },
   "minimal-dark-dunes": {
-    "prompt": "A dark fir wood below an empty pale sky: many fir trees with fine clear tips, each row fainter in the mist behind it. The sky is completely smooth and empty.",
+    "prompt": "It shows a dark fir wood below an empty pale sky: many fir trees with fine tips, each row fainter in the mist behind it. The sky is completely smooth and empty.",
     "shapes": {
       "21:9": {
         "seed": 8
       }
+    },
+    "light": {
+      "match": 0.65
     }
   },
   "calm-ocean-dusk": {
-    "prompt": "A beach seen straight from above: deep blue and teal water over reefs, crisp white lace of foam, smooth pale sand, and palm trees seen from above with fine star-like leaves.",
+    "prompt": "It shows a beach seen straight from above: deep blue and teal water over dark reefs, a white lace of foam, smooth pale empty sand, and dark green bushes and palm trees seen from above with star-like leaves.",
     "shapes": {
       "9:20": {
         "redraw": false
       }
+    },
+    "light": {
+      "match": 0.65
     }
   },
   "live-aurora-veil": {
-    "prompt": "A night sky filled with a soft green and blue aurora in tall gentle rays, with a few small sharp stars. The sky is smooth, in clear flat steps of colour.",
+    "prompt": "It shows only night sky: a soft green and blue aurora in tall gentle rays, and a few small stars.",
     "shapes": {
       "4:3": {
         "plain": true,
@@ -47,47 +84,106 @@
       "9:20": {
         "plain": true,
         "prompt": "A night sky with a soft green and blue aurora and a few small sharp stars, above low dark hills and calm dark water that mirrors a little green light. The sky and the water are smooth."
+      },
+      "21:9": {
+        "seed": 11
       }
+    },
+    "plain": true,
+    "light": {
+      "match": 0.65
     }
   },
   "live-rain-on-the-lake": {
-    "prompt": "The surface of a lake in light rain, seen close: thin bright rings from drops, flat streaks of white sky and dark green trees mirrored in the water."
+    "prompt": "It shows the surface of dark green water in light rain, seen close: a few thin rings from drops, and long flat ripples that mirror a white sky at the left and dark trees at the right. Only water.",
+    "plain": true,
+    "light": {
+      "match": 0.65
+    }
   },
   "live-drifting-clouds": {
-    "prompt": "Big white summer clouds against a blue sky: round billows with crisp edges and clear light and shade, and low dark blue hills at the bottom.",
-    "plain": true,
+    "prompt": "It shows big soft white summer clouds against a blue sky: round billows, with pale grey-blue shade in many close tones, and low dark blue hills along the bottom edge.",
     "shapes": {
       "9:20": {
         "plain": false
       }
-    }
+    },
+    "light": {
+      "match": 0.65
+    },
+    "plain": true
   },
   "crimson-eye-rain": {
-    "prompt": "An old stone castle with towers at the end of a stone bridge at dawn: fine masonry, a small tree with separate leaves, soft hills in mist, warm clouds, and still water that mirrors everything."
+    "prompt": "It shows an old stone castle with pointed towers at the end of a cobbled stone bridge at dawn, one small tree at the left, wooded hills in mist, warm clouds, and still water in front that mirrors them.",
+    "light": {
+      "match": 0.65,
+      "lines": 1
+    }
   },
   "amber-vaulted-arches": {
-    "prompt": "Vaulted stone arches one behind the other in warm amber light: crisp edges of the ribs, smooth stone in clear steps from light to deep brown shade."
+    "prompt": "It shows vaulted stone arches one behind the other in warm amber light: crisp ribs, and smooth stone from light to deep brown shade.",
+    "plain": true,
+    "light": {
+      "match": 0.65,
+      "hues": 0
+    }
   },
   "pale-sand-stairway": {
-    "prompt": "A quiet pale room with a stairway behind a wide opening: crisp straight edges of steps and walls, smooth plaster in clear soft steps of cream and sand.",
+    "prompt": "It shows a quiet pale room with a white stairway behind a wide opening, one small pale grey stone jar at the top of the stairs, and smooth plaster walls of cream and sand.",
     "shapes": {
       "9:20": {
         "redraw": false
       }
+    },
+    "plain": true,
+    "light": {
+      "match": 0.65,
+      "hues": 0,
+      "lines": 1
     }
   },
   "live-rainy-city-glass": {
-    "prompt": "Rain drops on a dark window at night, seen close: many small round drops with a bright rim, over large blurred round lights in yellow, mint and amber."
+    "prompt": "Rain drops on a dark window at night, seen close: many small round drops with a bright rim, over large blurred round lights in yellow, mint and amber.",
+    "plain": true,
+    "light": {
+      "match": 0.65,
+      "hues": 0,
+      "glow": 1
+    },
+    "shapes": {
+      "21:9": {
+        "seed": 11
+      },
+      "9:20": {
+        "seed": 11,
+        "prompt": "Rain drops on a dark window at night, seen close: hundreds of small dark round drops lie on every one of the large blurred round lights in pale yellow, mint and amber, and small drops with a dim rim cover the dark glass between them."
+      }
+    }
   },
   "sage-arches-and-spheres": {
-    "prompt": "A still life of three ribbed arches in white, sage green and ochre with two ribbed balls on a pale shelf: crisp grooves, soft light and clear shade, smooth empty wall."
+    "prompt": "It shows a still life of three thick smooth arches made of soft matte paint-like clay in white, sage green and ochre, and two smooth balls with a few round grooves, on a grey shelf: each groove is one long soft line of shade, every surface is smooth and even, before an empty wall.",
+    "plain": true,
+    "light": {
+      "match": 0.65,
+      "hues": 0
+    },
+    "seed": 11,
+    "join": false
   },
   "ribbed-vase-and-curtain": {
+    "prompt": "It shows a round finely ribbed clay vase beside a heavy brown curtain with deep folds, in warm low light, before a smooth dark wall.",
     "plain": true,
-    "prompt": "A still life of a round clay vase beside a heavy brown velvet curtain with deep folds, in warm low light: smooth dark wall, soft smooth cloth without a woven grid."
+    "light": {
+      "match": 0.65,
+      "hues": 0
+    }
   },
   "live-ink-flow": {
+    "prompt": "It shows black ink spreading in clear water before a pale grey ground: soft curling veils in smooth grey steps. The large black area is solid flat black with nothing in it.",
     "plain": true,
-    "prompt": "Black ink spreading in clear water before a pale grey ground: soft curling veils with smooth grey steps. The large black area is solid flat black with nothing in it."
+    "light": {
+      "match": 0.65,
+      "hues": 0
+    }
   }
 }

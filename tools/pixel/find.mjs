@@ -2,7 +2,7 @@
  * Finds what could move in finished art, by how it looks: a first guess for a recipe. A layer
  * with `"find": "sky"` uses it, and outlines (`within`, `without`) correct it.
  */
-import { soften } from './draw.mjs'
+import { soften } from './soften.mjs'
 
 const planesOf = ({ pixels, palette }) =>
   [0, 1, 2].map((c) => Float32Array.from(pixels, (p) => palette.lab[p][c]))

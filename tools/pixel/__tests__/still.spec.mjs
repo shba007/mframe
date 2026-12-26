@@ -3,7 +3,7 @@ import { hasFfmpeg } from '../../outpaint/__tests__/helpers.mjs'
 import { findJobs, whyNot } from '../convert.mjs'
 import { DEFAULTS, chooseColors, drawArt, matchColors, prepare } from '../draw.mjs'
 import { random } from '../random.mjs'
-import { checkArt } from '../verify.mjs'
+import { checkDrawn, checkArt } from '../verify.mjs'
 
 /** A night sky with noise over a dark textured hill, with stars and a thin line. */
 function night(width, height, tint = 0) {
@@ -63,6 +63,24 @@ describe.skipIf(!hasFfmpeg)('drawing on the art grid', () => {
     const mean = ({ data }) => data.reduce((sum, v) => sum + v, 0) / data.length
     const matched = matchColors(night(240, 160, 40), image, image)
     expect(Math.abs(mean(matched) - mean(image))).toBeLessThan(4)
+  })
+
+  it('tells a drawn picture from a photo that was only sharpened', () => {
+    const next = random(4)
+    const lit = Array.from({ length: 240 * 160 }, () => next())
+    // Leaves of one pixel in the photo; clumps of five by five in the drawing.
+    const picture = (size) => {
+      const data = Buffer.alloc(240 * 160 * 3)
+      for (let y = 0; y < 160; y++)
+        for (let x = 0; x < 240; x++) {
+          const at = Math.floor(y / size) * size * 240 + Math.floor(x / size) * size
+          data.fill(60 + Math.round(90 * lit[at]), (y * 240 + x) * 3, (y * 240 + x) * 3 + 3)
+        }
+      return { width: 240, height: 160, data }
+    }
+    const say = (image) => checkDrawn(image, picture(1)).problems.join()
+    expect(say(picture(1))).toContain('still be a photo')
+    expect(say(picture(5))).toBe('')
   })
 
   it('refuses art of another picture, in another shape or full of loose pixels', () => {

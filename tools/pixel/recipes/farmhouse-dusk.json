@@ -17,7 +17,11 @@
   "redraw": {
     "blur": 160,
     "seed": 19,
-    "prompt": "A lone old white-boarded farmhouse with a dark slate roof, a chimney and one warmly lit window on a grassy hill at dusk. One oak tree on the left with thousands of tiny leaves against the light, shrubs on the ridge, a gravel path at the bottom left, long wind-blown grass with fine separate blades in the foreground, far hazy violet hills. Amber sky with soft dusty violet clouds. Natural dim evening light: the ground, trees and house are in shade."
+    "prompt": "A lone old white-boarded farmhouse with a dark slate roof, a chimney and one warmly lit window on a grassy hill at dusk. One oak tree on the left with thousands of tiny leaves against the light, shrubs on the ridge, a gravel path at the bottom left, long wind-blown grass with fine separate blades in the foreground, far hazy violet hills. Amber sky with soft dusty violet clouds. Natural dim evening light: the ground, trees and house are in shade.",
+    "light": {
+      "glow": 2,
+      "lamps": [[0.685, 0.385, 0.712, 0.45]]
+    }
   },
   "around": {
     "portrait": "the amber and dusty violet evening sky goes on far upwards, darker and calmer towards the top; the shaded hillside of long dark olive grass goes on far downwards, with the gravel path at the bottom left",

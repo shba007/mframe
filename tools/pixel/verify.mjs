@@ -1,5 +1,5 @@
 /** Checks finished art and loops. Every check is about something that would be seen. */
-import { SCALE, localContrast } from './draw.mjs'
+import { SCALE, clumping, localContrast } from './draw.mjs'
 import { toLab } from './palette.mjs'
 import { boxIn } from './views.mjs'
 
@@ -34,7 +34,10 @@ export function checkLoop(piece, frame, quiet, count) {
   for (let i = 0; i < count; i += 7)
     if (frame(i).some((c) => c >= palette.size)) problems.push(`colours outside the palette`)
 
-  if (rest && !same(quiet(0), pixels)) problems.push('it does not begin with the still')
+  // Water that always falls has its streaks at the first moment too.
+  const falling = effects.filter((e) => e.always).map((e) => layers[e.layer])
+  const begins = quiet(0).every((v, i) => v === pixels[i] || falling.some((mask) => mask[i]))
+  if (rest && !begins) problems.push('it does not begin with the still')
 
   const map = motionMap(quiet, count, size)
   const moving = new Set(effects.map((e) => e.layer).filter(Boolean))
@@ -213,9 +216,32 @@ function limitsFor(image, { width, height }, contrast) {
   const kept = contrast >= own * 0.8
   return {
     ...LIMITS,
-    contrast: [Math.min(least, own * 0.7), most],
+    contrast: [Math.min(least, own * 0.7), Math.max(most, own * 1.2)],
     cluster: [LIMITS.cluster[0], kept ? Infinity : LIMITS.cluster[1]],
   }
+}
+
+const lightOf = (parts) =>
+  Float32Array.from(
+    { length: parts.length / 3 },
+    (_, i) => toLab(...parts.slice(i * 3, i * 3 + 3))[0],
+  )
+
+/**
+ * Whether a repainted picture was really drawn, or is still the photo, only sharper. Then the
+ * wording or the seed has to change; no later step can make up for it. Sharpened photos have at
+ * most 1.15 times the share of detail in clumps that the photo has, most drawn ones 1.3 or more.
+ * Drawings full of small things (drops, masonry, stars) have less too, so this only says: look.
+ */
+export function checkDrawn(painted, photo) {
+  const [w, h] = [photo.width >> 1, photo.height >> 1]
+  const [light, own] = [painted, photo].map((image) => lightOf(overview(image, w, h)))
+  // A picture that is plain all over has nothing to draw in clumps.
+  if (localContrast(own, w, h) < 0.015) return { problems: [] }
+  const clumps = clumping(light, w, h) / clumping(own, w, h)
+  const problems =
+    clumps < 1.22 ? ['it may still be a photo, not drawn; if so, change its prompt or seed'] : []
+  return { problems, clumps: +clumps.toFixed(2) }
 }
 
 /** Whether a drawn shape is good enough, and still the whole picture `image`. */

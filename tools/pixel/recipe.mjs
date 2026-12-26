@@ -12,9 +12,30 @@ const RECIPES = path.join(import.meta.dirname, 'recipes')
 export const STYLE =
   'Very fine, highly detailed pixel art, about 640 pixels tall: tiny square pixels, rich small texture in leaves, grass, stone, bark and water, soft natural light, gentle low contrast, many close muted tones, broad skies in a few soft flat bands with ragged edges. No outlines, no comic look, no people, no text, no border.'
 
-/** For pictures without nature in them: asked for leaves, the model paints leaves anywhere. */
-export const PLAIN_STYLE =
-  'Very fine, highly detailed pixel art, about 640 pixels tall: tiny square pixels, soft natural light, gentle low contrast, many close muted tones. Smooth surfaces stay smooth and empty, in a few soft flat bands with ragged edges. Dark areas stay completely dark and empty. No outlines, no comic look, no people, no text, no border.'
+const DRAWN =
+  'Turn this picture into hand-drawn, finely detailed pixel art, about 540 pixels tall, made of small square pixels.'
+const KEEP =
+  'Keep the same view, everything in the same place and size, the same time of day and the same muted natural colours.'
+const ARTIST = 'Draw it like a patient pixel artist, not like a photo.'
+const CALM =
+  'Large plain areas stay plain and calm, in many soft close tones with ragged stepped edges.'
+const NATURE =
+  'Leaves are drawn as many small clumps with a leafy shape, each with a light top, two or three middle tones and a dark underside. Trunks and other hard things have small clear strokes along their form.'
+const SHADE =
+  'Shade turns deep blue-green and is never black, light turns a little warm. Clear silhouettes in front, each distance paler.'
+const PLAIN_SHADE = 'Shade and light keep the colours they have in the picture.'
+const LIGHT =
+  'Soft natural light, gentle contrast, not bright, not a cartoon. No photo grain, no blur, no outlines, no text, no border, no people.'
+
+/**
+ * What the model is asked to make of a picture. Asked to "redraw" one it only sharpens it, and
+ * whatever is named here it also paints, so this only names what any picture may have. Told to
+ * add nothing, it keeps to the photo and draws no leaves.
+ */
+export const drawnAs = (prompt, plain) =>
+  [DRAWN, prompt, KEEP, ARTIST, plain ? '' : NATURE, CALM, plain ? PLAIN_SHADE : SHADE, LIGHT]
+    .filter(Boolean)
+    .join(' ')
 
 const fail = (id, problem) => {
   throw new Error(`Recipe "${id}": ${problem}`)

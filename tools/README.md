@@ -53,21 +53,26 @@ bun tools/variations.mjs fill --id alpine-valley-glow --kind trim,pixel
 ## Photo to pixel art
 
 ```bash
-bun tools/pixel.mjs still nature:neon-rain-alley --draft   # look first
+bun tools/pixel.mjs still nature:neon-rain-alley --draft --shape 16:9   # one shape and its loop, to look sooner
+bun tools/pixel.mjs still nature:neon-rain-alley --draft   # all shapes, still only as a draft
 bun tools/pixel.mjs still nature:neon-rain-alley           # save; a whole collection: still nature
 ```
 
 Before the first run, say what the photo shows in `tools/pixel/stills.json`, under the id of the wallpaper:
 
-| Field    | Meaning                                                                                      |
-| -------- | -------------------------------------------------------------------------------------------- |
-| `prompt` | What is in the picture and how it should be drawn. Name only what is there                   |
-| `blur`   | Makes the picture this many pixels wide first, so that noise is drawn anew. Try 960          |
-| `seed`   | Another number gives another drawing                                                         |
-| `redraw` | `false` puts the photo on the grid without painting. People always are done this way         |
-| `draw`   | Settings of `tools/pixel/draw.mjs`                                                           |
-| `plain`  | `true` for pictures without nature, such as rooms, ink or empty sky: no leaves are asked for |
-| `shapes` | The same fields for one shape only: `{ "9:20": { "prompt": "…" } }`                          |
+| Field    | Meaning                                                                                                                                                                                                                                                                                                                                          |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `prompt` | What is in the picture. **Whatever is named gets painted**, so name only what is there. Dark parts tempt the model: say what they are, and what they are not ("no stones and no path")                                                                                                                                                           |
+| `blur`   | Makes the picture this many pixels wide first, so that noise is drawn anew. Try 960                                                                                                                                                                                                                                                              |
+| `seed`   | Another number gives another drawing                                                                                                                                                                                                                                                                                                             |
+| `redraw` | `false` puts the photo on the grid without painting. People always are done this way                                                                                                                                                                                                                                                             |
+| `draw`   | Settings of `tools/pixel/draw.mjs`                                                                                                                                                                                                                                                                                                               |
+| `light`  | How strongly to use each step of `tools/pixel/light.mjs`, 0 to 1: `clumps`, `hues`, `glow` (up to 2 for one lit window; at dusk give its place as `lamps`, boxes in shares of the picture), `snap`, `lines` (off unless you set it to 1: takes out dark outlines the model drew), and `match`, how far areas go back to the colours of the photo |
+| `plain`  | `true` for pictures without nature, such as rooms, ink or empty sky: no leaves are asked for                                                                                                                                                                                                                                                     |
+| `join`   | `false`: every shape keeps its own drawing, in the colours of the wide one. For smooth things that go through the edge of the wide picture, where a join would show                                                                                                                                                                              |
+| `shapes` | The same fields for one shape only: `{ "9:20": { "prompt": "…" } }`                                                                                                                                                                                                                                                                              |
+
+Every shape is drawn from its own photo. Then the 16:9 drawing takes its place in 21:9 and 4:3, so those show the very same drawing. 9:20 is too small for that and keeps its own drawing, in the colours of the wide one.
 
 Look at **all four** painted shapes in the draft folder (16:9, 21:9, 4:3 and 9:20), next to the photo. The checks see colours, noise and flat areas, but not a plant or water that the model made up. If you find some, describe that shape by itself, with only what is in it, and use `plain`.
 
@@ -120,23 +125,24 @@ Places are fractions of the original scene, the same for all shapes. Exactly 0 o
 
 ### Effects
 
-| Effect          | For                                                   |
-| --------------- | ----------------------------------------------------- |
-| `sway`          | Leaves, grass and trees in passing gusts              |
-| `canopy`        | A large tree crown, leaf cluster by leaf cluster      |
-| `clouds`        | Cloud bands that drift a few pixels                   |
-| `swell`         | Waves; foam that runs up a beach and back             |
-| `shimmer`       | Calm water, light on wet stone                        |
-| `ripples`       | Rings of rain drops on water                          |
-| `pour`          | Falling water                                         |
-| `glow`          | Mist, aurora and other light that slowly wanders      |
-| `twinkle`       | Stars                                                 |
-| `meteor`        | A painted shooting star that burns out and comes back |
-| `flicker`       | Lamps and lit windows                                 |
-| `particles`     | Falling leaves, fireflies                             |
-| `litter`        | Leaves on the ground, some skittering                 |
-| `smoke`         | Chimneys                                              |
-| `precipitation` | Rain and snow                                         |
+| Effect          | For                                                                                                |
+| --------------- | -------------------------------------------------------------------------------------------------- |
+| `sway`          | Leaves, grass and trees in passing gusts                                                           |
+| `lean`          | Whole trees that lean row by row, each in its own rhythm: `trees` are `[x, foot, top, half width]` |
+| `canopy`        | A large tree crown, leaf cluster by leaf cluster                                                   |
+| `clouds`        | Cloud bands that drift a few pixels                                                                |
+| `swell`         | Waves; foam that runs up a beach and back                                                          |
+| `shimmer`       | Calm water, light on wet stone                                                                     |
+| `ripples`       | Rings of rain drops on water                                                                       |
+| `pour`          | Falling water                                                                                      |
+| `glow`          | Mist, aurora and other light that slowly wanders                                                   |
+| `twinkle`       | Stars                                                                                              |
+| `meteor`        | A painted shooting star that burns out and comes back                                              |
+| `flicker`       | Lamps and lit windows                                                                              |
+| `particles`     | Falling leaves, fireflies                                                                          |
+| `litter`        | Leaves on the ground, some skittering                                                              |
+| `smoke`         | Chimneys                                                                                           |
+| `precipitation` | Rain and snow                                                                                      |
 
 The settings of each are at the top of its file in `tools/pixel/effects/`. A misspelt one is refused.
 
@@ -152,6 +158,20 @@ bun tools/restore.mjs store/<collection>/<id>/recipe.json
 It finds the loop, the border and the art grid by itself, removes the compression noise, and paints only what is missing around the art. A result in which one pixel of the restored art changed is refused.
 
 Recipe fields: `collection`, `recording` (path), `sky` (a box of plain sky), `leaves` (boxes where leaves blow, one per distance), `tree` (`source`: a box with only leaves, `sway`: a box at the cut edge, `moves`: the rows between which the movement fades out), and for each shape `grid`, `scale`, `at` (where the art goes), `prompt`, `seed`, and outlines in art pixels for `tree`, `sway`s and `sky`.
+
+Only some recordings need these:
+
+| Field             | For                                                                                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `seamless`        | A recording without a whole loop: how many pictures the loop gets. Every pixel starts over when it suits it best                           |
+| `still`           | The picture of the loop that guides the painting, when much moves                                                                          |
+| `trim`            | Columns and rows to leave out: left, top, right, bottom                                                                                    |
+| `patches`         | What the page drew over the art: a `box`, `circle` or `corner`, and `by`, where the art comes from. `match` its light, or only add `light` |
+| `trees` (shape)   | Added trees that lean with one in the clip: `outline`, `like` (its box in the clip), `early`, `share`                                      |
+| `echoes` (shape)  | Added water that takes its glitter from the clip: `outline`, `steps` (along a wave, and from wave to wave), `avoid`                        |
+| `night` (shape)   | Added night sky: `outline`, `weave` (a box of empty sky in the clip), `moon`                                                               |
+| `effects` (shape) | Any effect from the list above, with an `outline`. `bright` picks only small bright spots, such as stars                                   |
+| `covers` (shape)  | Hides what was painted twice: `box` and `by`                                                                                               |
 
 ## A live wallpaper from a clip
 
@@ -180,17 +200,19 @@ The whole original stays in every version with its own pixels. The model only pa
 
 ## Fix a bad result
 
-| Problem                                     | What to do                                                                 |
-| ------------------------------------------- | -------------------------------------------------------------------------- |
-| The drawing shows things that are not there | Name in `prompt` only what is in the photo, or change `seed`               |
-| It looks like a comic or has thick outlines | Use `blur`, or `"redraw": false`                                           |
-| "is not on the art grid"                    | The still is from an older version. Run `still` again                      |
-| "is too restless", or everything crawls     | Smaller `amount`, `share` or `step`, or a smaller layer                    |
-| "hardly moves"                              | Look at `-layers.png`: the layer probably misses the thing                 |
-| An edge tears or a still thing moves along  | Keep the outline off it, or give the layer a `fade`                        |
-| "Another tool is working in the store"      | Wait for it. The lock of a crashed run is taken over by itself             |
-| The server refuses the key or is away       | See [Before you start](#before-you-start), then run the same command again |
-| I want the old one back                     | Copy its files back from `store/_backups/<date>-<what>/`                   |
+| Problem                                     | What to do                                                                                                                                                                      |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The drawing shows things that are not there | Name in `prompt` only what is in the photo, or change `seed`                                                                                                                    |
+| "it may still be a photo, not drawn"        | Only a hint: look at the picture. If the model just sharpened it, change `seed`, or say in `prompt` what should be drawn. Small things like drops or masonry can set it off too |
+| The colours are too far from the photo      | A higher `match` in `light`, such as 0.7                                                                                                                                        |
+| It looks like a comic or has thick outlines | Use `blur`, or `"redraw": false`                                                                                                                                                |
+| "is not on the art grid"                    | The still is from an older version. Run `still` again                                                                                                                           |
+| "is too restless", or everything crawls     | Smaller `amount`, `share` or `step`, or a smaller layer                                                                                                                         |
+| "hardly moves"                              | Look at `-layers.png`: the layer probably misses the thing                                                                                                                      |
+| An edge tears or a still thing moves along  | Keep the outline off it, or give the layer a `fade`                                                                                                                             |
+| "Another tool is working in the store"      | Wait for it. The lock of a crashed run is taken over by itself                                                                                                                  |
+| The server refuses the key or is away       | See [Before you start](#before-you-start), then run the same command again                                                                                                      |
+| I want the old one back                     | Copy its files back from `store/_backups/<date>-<what>/`                                                                                                                        |
 
 ## Where files go
 
@@ -212,6 +234,21 @@ store/                      # Local files (gitignored)
 
 > **Important:** Keep `public/store/*.json` portable with `https://` URLs. Tools only write to `store/`, and all take their paths from `tools/lib/store.mjs`. Lists in the older format, such as NSFW, keep their files in one folder.
 
+## What real pixel art has
+
+Measured and compared by eye with three pieces drawn by artists:
+
+| What they do                                                          | Where the tools do it                             |
+| --------------------------------------------------------------------- | ------------------------------------------------- |
+| Leaves are clumps with a light top, middle tones and a dark underside | The wording in `recipe.mjs` (`drawnAs`), `clumps` |
+| Shade is blue-green, never black; light is a little warm              | `hues`                                            |
+| Plain areas are calm, detail sits in chosen places                    | The wording, `even` and `smallest`                |
+| Edges are clean steps                                                 | `snap`                                            |
+| A lamp or window at night glows                                       | `glow`                                            |
+| Many small parts move, each in its own rhythm, by whole pixels        | `lean`, and several small layers instead of one   |
+
+They also have **more** single bright pixels than our pictures, so fewer loose pixels is not better by itself. Asked to "redraw" a photo, the model only sharpens it; asked to turn it into pixel art, it draws. Told to "add nothing", it keeps to the photo again.
+
 ## How it works
 
 | Folder        | What is in it                                                                                                                   |
@@ -222,9 +259,9 @@ store/                      # Local files (gitignored)
 | `pixel/`      | `paint` (pictures) → `draw` (grid, colours) → `views` (shapes) → `find`, `layers` → `animate`, `effects/` → `encode` → `verify` |
 
 - One art pixel is 2×2 screen pixels in every shape. The scene is painted for 16:9, 21:9, 4:3 and 9:20, and the other shapes are cut from those. All share one set of colours.
-- The model gives the texture; the colours and light of the photo are put back under it.
+- The model draws the shapes. The picture as a whole goes back to the colours and light of the photo, single areas only partly.
 - A loop has 12 pictures a second, and all movement is made of whole waves, so it closes exactly.
-- Checks refuse art that is harsh, empty, noisy or not like its photo; shapes that show another scene; and loops that do not close, do not begin with their still, move outside their layers, hardly move or never rest. They cannot judge taste, so look at every result.
+- Checks refuse art that is harsh, empty, noisy, not like its photo, or still the photo itself; shapes that show another scene; and loops that do not close, do not begin with their still, move outside their layers, hardly move or never rest. They cannot judge taste, so look at every result.
 - Do not send a `mask` to the server: its engine crashes on masked requests.
 
 Tests are in `__tests__/` beside each part: `vp test run tools`.

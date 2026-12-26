@@ -5,6 +5,10 @@
  */
 import { spawnSync } from 'node:child_process'
 import { FFMPEG } from '../lib/ffmpeg.mjs'
+import { median } from './median.mjs'
+import { makeSeamless } from './seamless.mjs'
+
+export { median }
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 
@@ -38,9 +42,9 @@ function difference(a, b) {
 
 /**
  * A recorder films an animation at its own uneven pace, so a picture shows up in one to four
- * frames. Returns one frame for every picture of a single loop, and the pace they had.
+ * frames. Returns the last frame of every picture, and their pace.
  */
-export function findLoop({ frames, fps }) {
+export function findPictures({ frames, fps }) {
   const n = frames.length
   const steps = frames.map((f, i) => (i ? difference(frames[i - 1], f) : 0))
   const typical = steps.toSorted((a, b) => b - a)[Math.floor(n / 8)]
@@ -53,6 +57,14 @@ export function findLoop({ frames, fps }) {
   if (whole.length < 6) throw new Error('nothing moves in this recording')
   // The last frame of each picture is the cleanest. The first picture often hangs: skip it.
   const last = whole.map((_, k) => (whole[k + 1] ?? n) - 1)
+  const pace = (fps * (whole.length - 1)) / (whole.at(-1) - whole[0])
+  return { whole, last, pace }
+}
+
+/** One frame for every picture of a single loop, and the pace they had. */
+export function findLoop(recording) {
+  const { frames, fps } = recording
+  const { whole, last } = findPictures(recording)
   const tries = Math.min(4, whole.length >> 2)
   let best = { score: Infinity }
   for (let count = Math.ceil(whole.length / 3); count + tries <= whole.length; count++) {
@@ -67,26 +79,15 @@ export function findLoop({ frames, fps }) {
   let length = 0
   for (let k = 0; k < tries; k++) length += (whole[k + count] - whole[k]) / tries
   const seconds = Math.round((length / fps) * 10) / 10
-  // Any whole round will do, so take the one whose end leads best into its start.
-  let start = 0
-  const wrap = (k) => difference(frames[last[k + count - 1]], frames[last[k]])
-  for (let k = 1; k + count <= last.length; k++) if (wrap(k) < wrap(start)) start = k
-  return { used: last.slice(start, start + count), seconds, fps: count / seconds }
-}
-
-/** The most common value of every byte over the frames: whatever flies past disappears. */
-export function median(frames) {
-  const out = new Uint8Array(frames[0].length)
-  const seen = new Uint16Array(256)
-  for (let i = 0; i < out.length; i++) {
-    seen.fill(0)
-    for (const f of frames) seen[f[i]]++
-    let sum = seen[0]
-    let v = 0
-    while (sum * 2 < frames.length) sum += seen[++v]
-    out[i] = v
-  }
-  return out
+  // A recorder skips pictures, so a round is as long as its time, not as its count of pictures.
+  const rounds = whole.flatMap((from, k) => {
+    const end = whole.findIndex((at) => at >= from + length - 0.5)
+    return end < 0 ? [] : [{ used: last.slice(k, end), next: last[end], first: last[k] }]
+  })
+  // Any whole round will do, so take the one that is best followed by its own start.
+  const gap = ({ next, first }) => difference(frames[next], frames[first])
+  const { used } = rounds.reduce((a, b) => (gap(b) < gap(a) ? b : a))
+  return { used, seconds, fps: used.length / seconds }
 }
 
 /** Where the picture starts and ends along one axis, in parts of a recorded pixel. */
@@ -305,6 +306,30 @@ export function steady(frames, width, limit = 12) {
   return { frames: out, usual: Buffer.from(usual), still }
 }
 
+/**
+ * The same for a picture in which nearly everything moves a little. Water changes softly, so
+ * small changes shrink instead of vanishing, or they would leave outlines.
+ */
+export function calm(frames, limit = 3) {
+  const usual = median(frames)
+  let still = 0
+  const out = frames.map((frame) =>
+    Buffer.from(frame).map((v, i) => {
+      const off = v - usual[i]
+      if (!off) still += 1 / frame.length / frames.length
+      const less = Math.max(0, Math.abs(off) - limit) / Math.max(1, Math.abs(off))
+      return Math.abs(off) > limit * 4 ? v : Math.round(usual[i] + off * less * (4 / 3))
+    }),
+  )
+  return { frames: out, usual: Buffer.from(usual), still }
+}
+
+function allPictures(recording, count) {
+  const { last, pace } = findPictures(recording)
+  const seconds = Math.round((count / pace) * 10) / 10
+  return { used: last, seconds, fps: count / seconds }
+}
+
 /** The outermost cells of a bordered recording are partly border, so they copy the next ones. */
 function mendRim(frame, w, h) {
   const copy = (to, from) => frame.copy(frame, to * 3, from * 3, from * 3 + 3)
@@ -318,18 +343,22 @@ function mendRim(frame, w, h) {
   }
 }
 
-/** Everything together. Returns the art, one RGB buffer per picture of the loop. */
-export function restore(recording) {
-  const loop = findLoop(recording)
+/**
+ * Everything together. Returns the art, one RGB buffer per picture of the loop.
+ * @param seamless pictures of the loop to make, for a recording that holds no whole one
+ */
+export function restore(recording, seamless) {
+  const loop = seamless ? allPictures(recording, seamless) : findLoop(recording)
   const pictures = loop.used.map((i) => recording.frames[i])
   const { width, height } = recording
   const grid = findGrid({ width, height, data: median(pictures) })
   const sample = resampler(recording, grid)
-  const art = pictures.map((p) => {
+  const all = pictures.map((p) => {
     const frame = sample(p)
     if (grid.border) mendRim(frame, grid.columns, grid.rows)
     return frame
   })
-  const { frames, usual, still } = steady(art, grid.columns)
+  const art = seamless ? makeSeamless(all, grid.columns, grid.rows, seamless).frames : all
+  const { frames, usual, still } = seamless ? calm(art) : steady(art, grid.columns)
   return { width: grid.columns, height: grid.rows, fps: loop.fps, frames, usual, loop, grid, still }
 }

@@ -16,8 +16,9 @@ import { LOCAL_STORE_DIR, itemDir, originalFile, pixelWorkDir } from '../lib/sto
 import { redrawPhoto } from './paint.mjs'
 import { suggest } from './find.mjs'
 import { animatePiece, drawPiece, saveStills } from './pipeline.mjs'
-import { isScene, loadRecipe, saveRecipe } from './recipe.mjs'
+import { hasRecipe, isScene, loadRecipe, saveRecipe } from './recipe.mjs'
 import { readStills } from './still.mjs'
+import { PAINTED } from './views.mjs'
 
 /** What a picture shows, and other settings that suit it, by item id. */
 const SAVED = path.join(import.meta.dirname, 'stills.json')
@@ -94,21 +95,40 @@ export function publish(versions, folder, sub, old = [], keep = {}, store = LOCA
   }))
 }
 
+/** One painted shape, to see a draft of it sooner, or nothing for all of them. */
+export function onlyShape(shape, draft) {
+  if (!shape) return
+  if (!draft || !PAINTED[shape])
+    throw new Error(`--shape goes with --draft, and is one of ${Object.keys(PAINTED).join(', ')}`)
+  return [shape]
+}
+
 const isPixel = (motion) => (v) => v.style === 'pixel' && (!motion || v.motion === motion)
 
 /** Draws the pixel art stills of a wallpaper that has a real picture. */
-export async function makeStills({ item, collection, file }, { draft, server, log = console.log }) {
+export async function makeStills(
+  { item, collection, file },
+  { draft, shape, server, log = console.log },
+) {
   const reason = whyNot(item)
   if (reason) throw new Error(`it cannot be drawn: ${reason}`)
   const work = pixelWorkDir(item.id)
   const outDir = path.join(work, 'draft')
   const settings = readJson(SAVED, {})[item.id] ?? {}
   const context = { work, outDir, server, log }
-  const { pictures, own } = await redrawPhoto(item, collection, settings, context)
+  const shapes = onlyShape(shape, draft)
+  const { pictures, own } = await redrawPhoto(item, collection, settings, context, shapes)
   const piece = drawPiece({ pictures, own, draw: settings.draw }, context)
-  const aspects = ASPECTS.filter((aspect) => findVariation(item, 'static', 'real', aspect))
+  const aspects =
+    shapes ?? ASPECTS.filter((aspect) => findVariation(item, 'static', 'real', aspect))
   const versions = saveStills(piece, aspects, context)
-  if (draft) return finishDraft(outDir, log)
+  if (draft) {
+    if (collection !== 'people' && hasRecipe(item.id)) {
+      const stills = Object.fromEntries(versions.map((v) => [v.aspect, v.url]))
+      await animatePiece(piece, loadRecipe(item.id), { aspects, stills }, context)
+    }
+    return finishDraft(outDir, log)
+  }
   // A loop of the old drawing would not begin with the new one.
   const old = item.variations.filter(isPixel())
   const saved = publish(versions, itemDir(collection, item.id), path.join(collection, item.id), old)

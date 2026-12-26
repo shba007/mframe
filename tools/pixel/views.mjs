@@ -113,6 +113,11 @@ export function placeIn({ layers = {}, effects = [], wind }, { width, height }, 
     if (spec.at) out.at = at(spec.at)
     // `particles` start from a layer; a shooting star comes from a place.
     if (Array.isArray(spec.from)) out.from = at(spec.from)
+    if (spec.trees)
+      out.trees = spec.trees.map(([x, foot, top, half]) => {
+        const [[u, v], [, tip]] = [at([x, foot]), at([x, top])]
+        return [u, v, tip, (half * box.width) / width]
+      })
     if (spec.anchor) out.anchor = at(spec.anchor)
     if (spec.reach) out.reach = (spec.reach * box.height) / height
     if (spec.area) out.area = [...open(spec.area.slice(0, 2)), ...open(spec.area.slice(2))]

@@ -32,6 +32,7 @@ function scene(effects) {
 
 const SETTINGS = {
   sway: { layer: 'tree', amount: 2, clump: [6, 5] },
+  lean: { layer: 'tree', trees: [[0.375, 0.72, 0.16, 0.17]] },
   canopy: { layer: 'tree', size: 5, colors: ['#1e321e', '#3a5a2e', '#667247', '#a08c5a'] },
   litter: { layer: 'ground', still: 10, moving: 6, travel: [8, 30], colors: ['#dca06e'] },
   clouds: { layer: 'sky', behind: ['tree'], drift: 10 },
@@ -88,6 +89,13 @@ describe('pixel art effects', () => {
       expect(later.some((f) => f.some((c, i) => c !== piece.pixels[i]))).toBe(true)
     })
 
+  it('water that always falls is as strong at the start as later', () => {
+    const piece = { ...scene([{ type: 'pour', ...SETTINGS.pour, always: true }]), rest: true }
+    const frame = animate(piece)
+    const streaks = (n) => frame(n, count).filter((c, i) => c !== piece.pixels[i]).length
+    expect(streaks(0)).toBeGreaterThan(streaks(count >> 1) * 0.6)
+  })
+
   it('sway leaves everything away from its layer untouched', () => {
     const piece = scene([{ type: 'sway', ...SETTINGS.sway }])
     const frame = animate(piece)
@@ -98,6 +106,16 @@ describe('pixel art effects', () => {
         if (Math.hypot(x - 30, y - 22) > 21 && c !== piece.pixels[i]) moved.push([x, y])
       })
     expect(moved).toEqual([])
+  })
+
+  it('a tree leans from its tip and stands on its foot', () => {
+    const piece = scene([{ type: 'lean', ...SETTINGS.lean }])
+    const frame = animate(piece)
+    const moved = new Uint32Array(height)
+    for (let n = 0; n < count; n++)
+      frame(n, count).forEach((c, i) => (moved[Math.floor(i / width)] += c !== piece.pixels[i]))
+    expect(moved[14]).toBeGreaterThan(0)
+    expect([...moved.subarray(34)].every((v) => v === 0)).toBe(true)
   })
 
   it('the canopy moves in separate clusters and shows every tone', () => {
