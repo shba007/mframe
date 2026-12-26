@@ -1,89 +1,45 @@
-# mframe
+# Changelog
 
-## v0.1.7
 
-[compare changes](https://github.com/shba007/mframe/compare/v0.1.6...v0.1.7)
+## v0.1.9
+
+[compare changes](https://github.com/shba007/mframe/compare/v0.1.7...v0.1.9)
+
+### 🚀 Enhancements
+
+- Harden p2p sync, add local store registries, dual variants, and outpaint pipeline ([2dc22c6](https://github.com/shba007/mframe/commit/2dc22c6))
+- Redesign gallery and preview, add slideshow and surreal registry ([3c4318a](https://github.com/shba007/mframe/commit/3c4318a))
+- **brand:** New logo, blue accent and seamless title bar ([2ee95c7](https://github.com/shba007/mframe/commit/2ee95c7))
+- **tools:** Structured outpaint pipeline that never crops, and live wallpaper tool ([8c2fbba](https://github.com/shba007/mframe/commit/8c2fbba))
+- **store:** Live registry, collection icons and updated picks ([18b69bc](https://github.com/shba007/mframe/commit/18b69bc))
+- Live wallpapers, sync across device chains and automatic updates ([c8c65fa](https://github.com/shba007/mframe/commit/c8c65fa))
+- **app:** Play a tall video on phones ([38dbbf3](https://github.com/shba007/mframe/commit/38dbbf3))
+- **tools:** Make moving pixel art wallpapers ([c010d4f](https://github.com/shba007/mframe/commit/c010d4f))
+- **tools:** Restore pixel art from a screen recording ([d41fc8f](https://github.com/shba007/mframe/commit/d41fc8f))
+- **app:** Collections by subject, with versions of every wallpaper ([0f16b3f](https://github.com/shba007/mframe/commit/0f16b3f))
+- **tools:** Turn any wallpaper into still and moving pixel art ([714a695](https://github.com/shba007/mframe/commit/714a695))
+- **tools:** Add pixel restoration, lighting, seamless, and extension helpers ([f944064](https://github.com/shba007/mframe/commit/f944064))
 
 ### 🩹 Fixes
 
-- **android:** Correct JNI signature usage in apply_android and query_android_screen_size functions ([79bd5e5](https://github.com/shba007/mframe/commit/79bd5e5))
-
-### ❤️ Contributors
-
-- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
-
-## v0.1.6
-
-[compare changes](https://github.com/shba007/mframe/compare/v0.1.5...v0.1.6)
-
-### 🚀 Enhancements
-
-- Enhance wallpaper handling with improved image processing and Windows registry settings ([e67d4b8](https://github.com/shba007/mframe/commit/e67d4b8))
-
-### ❤️ Contributors
-
-- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
-
-## v0.1.5
-
-[compare changes](https://github.com/shba007/mframe/compare/v0.1.4...v0.1.5)
-
-### 🚀 Enhancements
-
-- Add auto-update functionality and UI feedback for updates ([af41eac](https://github.com/shba007/mframe/commit/af41eac))
-
-### ❤️ Contributors
-
-- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
-
-## v0.1.4
-
-[compare changes](https://github.com/shba007/mframe/compare/v0.1.3...v0.1.4)
-
-### 🎨 Styles
-
-- Format tauri configuration for improved readability ([7999756](https://github.com/shba007/mframe/commit/7999756))
-
-### ❤️ Contributors
-
-- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
-
-## v0.1.3
-
-[compare changes](https://github.com/shba007/mframe/compare/v0.1.2...v0.1.3)
+- **tools:** Join added sky to a restored clip without a line ([a667ee0](https://github.com/shba007/mframe/commit/a667ee0))
+- **sync:** Show a lost pairing instead of failing silently ([58ddeb9](https://github.com/shba007/mframe/commit/58ddeb9))
 
 ### 💅 Refactors
 
-- Update project repository and dependencies ([35e9a71](https://github.com/shba007/mframe/commit/35e9a71))
+- **tools:** Share files, image server, raster and ffmpeg helpers ([c92ecae](https://github.com/shba007/mframe/commit/c92ecae))
+- **tools:** One store layout and missing versions on demand ([c6f5f26](https://github.com/shba007/mframe/commit/c6f5f26))
+
+### 📖 Documentation
+
+- **tools:** Explain the pixel art and restore tools ([f764173](https://github.com/shba007/mframe/commit/f764173))
+- **tools:** Explain the store, versions and the pixel art steps ([3784bf9](https://github.com/shba007/mframe/commit/3784bf9))
+
+### 🎨 Styles
+
+- Format the Tauri config ([8677f87](https://github.com/shba007/mframe/commit/8677f87))
 
 ### ❤️ Contributors
 
 - Shirsendu Bairagi ([@shba007](https://github.com/shba007))
 
-## v0.1.2
-
-[compare changes](https://github.com/shba007/mframe/compare/v0.1.1...v0.1.2)
-
-### 🚀 Enhancements
-
-- Refactored to vue + tauri setup ([efd355f](https://github.com/shba007/mframe/commit/efd355f))
-- Add native Android wallpaper sync, TOTP pairing, custom titlebar, and smooth UI polish ([6fae090](https://github.com/shba007/mframe/commit/6fae090))
-
-### 🏡 Chore
-
-- Update dependencies, improve Docker configuration, and modify Vite setup ([0cb5803](https://github.com/shba007/mframe/commit/0cb5803))
-- Update dependencies and refactor TOTP handling ([090778f](https://github.com/shba007/mframe/commit/090778f))
-
-### ❤️ Contributors
-
-- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
-
-## 0.1.1
-
-### Patch Changes
-
-- 457da8e: chore: add changesets to manage versioning and publishing
-
-  chore: update package.json with repository and license info
-
-  chore: update dependencies and Volta config for better compatibility
