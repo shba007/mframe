@@ -15,7 +15,7 @@ import {
 import { mergeLocalCopy } from '../lib/registry.mjs'
 import { originalFile as originalIn, outpaintState, versionFile } from '../lib/store.mjs'
 import { compose } from './composite.mjs'
-import { FatalError, MODEL, paintCanvas } from '../lib/image-server.mjs'
+import { FatalError, paintCanvas, paintModel } from '../lib/image-server.mjs'
 import { BARS, buildPrompt, drawCanvas, planLayout, sceneFor } from './plan.mjs'
 import { decodeImage, encodePng, resizeImage } from '../lib/raster.mjs'
 import { loadPicture } from '../lib/source.mjs'
@@ -124,7 +124,7 @@ export async function processRegistry(
   for (const item of known) {
     result.found.push(item.id)
     const skip = skipReason(item, [name, registry.name])
-    if (skip) {
+    if (skip && !(skip === 'NSFW' && opts.nsfw)) {
       result.skipped++
       continue
     }
@@ -156,7 +156,14 @@ export async function processRegistry(
           ? versionFile(name, item.id, kind, 'png', store)
           : path.join(assetDir, `${item.id}-${shape}-outpaint.png`)
         const label = path.relative(assetDir, target).replaceAll('\\', '/')
-        const key = [VERSION, MODEL, hash, plan.target.width, plan.target.height, scene].join('|')
+        const key = [
+          VERSION,
+          paintModel(),
+          hash,
+          plan.target.width,
+          plan.target.height,
+          scene,
+        ].join('|')
         variants[shape] = target
         if (
           !(opts.overwrite && (opts.only ?? shape) === shape) &&

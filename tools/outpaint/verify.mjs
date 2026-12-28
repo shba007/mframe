@@ -5,7 +5,10 @@ const LIMITS = {
   likeness: 0.8,
   move: 48,
   zoom: 0.05,
-  seam: 14,
+  // Steps of brightness, and a share of the detail for `soft`, over the worst stretch of the seam; see `findSeam`.
+  ghost: 3,
+  cut: 10,
+  soft: 0.46,
   bars: 0.35,
   copy: 0.25,
   lostColour: 0.55,
@@ -85,12 +88,17 @@ export function checkResult(result, original, plan, report) {
     }
   }
   if (!report) return problems
-  const { move, seamError, copy } = report
+  const { move, seam, copy } = report
   if (move.score < LIMITS.likeness)
     problems.push(`the model changed the original too much (${move.score.toFixed(2)})`)
   if (Math.hypot(move.dx, move.dy) > LIMITS.move || Math.abs(move.scale - 1) > LIMITS.zoom)
     problems.push('the model moved the original too far')
   if (copy > LIMITS.copy) problems.push(`the added part repeats the original (${copy.toFixed(2)})`)
-  if (seamError > LIMITS.seam) problems.push(`the seam shows (${seamError.toFixed(1)})`)
+  if (seam.ghost > LIMITS.ghost)
+    problems.push(`the seam shows, shapes do not meet (${seam.ghost.toFixed(1)})`)
+  if (seam.cut > LIMITS.cut)
+    problems.push(`the seam shows, a line runs along it (${seam.cut.toFixed(1)})`)
+  if (seam.soft > LIMITS.soft)
+    problems.push(`the seam shows, the added part is blurry (${seam.soft.toFixed(2)})`)
   return problems
 }

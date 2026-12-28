@@ -1,3 +1,4 @@
+import { serverAddress } from '../lib/image-server.mjs'
 import { TARGETS } from './plan.mjs'
 
 export const HELP = `MFrame Outpaint Pipeline
@@ -8,6 +9,7 @@ unchanged; the image model only adds what is missing around it.
   --registry <name|path>   store/<name>.json, else public/store/<name>.json, or a JSON path
                            (default: nature)
   --bulk                   Every registry in store/. NSFW and live wallpapers are left alone
+  --nsfw                   Also process NSFW items (skipped by default)
   --id <id>[,<id>]         Only these wallpapers
   --overwrite              Make versions again even if they are up to date
   --only <shape>           With --overwrite: redo only the landscape or the portrait version
@@ -19,7 +21,7 @@ unchanged; the image model only adds what is missing around it.
   --seed <n>               Start number of the tries (default: 42). Use another one with
                            --overwrite to get a different picture
   --timeout-ms <n>         Longest wait per try (default: 600000)
-  --api-base <url>         (default: http://127.0.0.1:8081/v1)
+  --api-base <url>         (default: OUTPAINT_API_BASE in .env)
 `
 
 function parseSize(text, option) {
@@ -36,6 +38,7 @@ export function parseArgs(argv, env = process.env) {
     ids: /** @type {string[]} */ ([]),
     bulk: false,
     overwrite: false,
+    nsfw: false,
     only: /** @type {string | undefined} */ (undefined),
     dryRun: false,
     downloadOnly: false,
@@ -43,7 +46,7 @@ export function parseArgs(argv, env = process.env) {
     attempts: 3,
     seed: 42,
     timeoutMs: Number(env.OUTPAINT_TIMEOUT_MS) || 600_000,
-    apiBase: env.OUTPAINT_API_BASE || 'http://127.0.0.1:8081/v1',
+    apiBase: serverAddress(undefined, env),
     apiKey: env.RUNE_API_KEY || '',
     targets: {
       landscape: env.OUTPAINT_LANDSCAPE_SIZE
@@ -74,6 +77,7 @@ export function parseArgs(argv, env = process.env) {
     } else if (option === '--id') opts.ids.push(...value().split(',').filter(Boolean))
     else if (option === '--bulk') opts.bulk = true
     else if (option === '--overwrite') opts.overwrite = true
+    else if (option === '--nsfw') opts.nsfw = true
     else if (option === '--only') opts.only = value()
     else if (option === '--dry-run') opts.dryRun = true
     else if (option === '--download-only') opts.downloadOnly = true
@@ -82,7 +86,7 @@ export function parseArgs(argv, env = process.env) {
     else if (option === '--attempts') opts.attempts = number()
     else if (option === '--seed') opts.seed = number()
     else if (option === '--timeout-ms') opts.timeoutMs = number()
-    else if (option === '--api-base') opts.apiBase = value()
+    else if (option === '--api-base') opts.apiBase = serverAddress(value())
     else if (option === '--help' || option === '-h') opts.help = true
     // A mistyped option must not start a long run that does something else.
     else throw new Error(`Unknown option: ${option}. See --help.`)
@@ -94,6 +98,5 @@ export function parseArgs(argv, env = process.env) {
     throw new Error('The landscape size must be wider than it is tall.')
   if (opts.targets.portrait.height <= opts.targets.portrait.width)
     throw new Error('The portrait size must be taller than it is wide.')
-  opts.apiBase = opts.apiBase.replace(/\/+$/, '')
   return opts
 }

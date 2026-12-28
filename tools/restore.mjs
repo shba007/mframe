@@ -11,7 +11,7 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { localCollection, saveVariations, toVariation } from './lib/collections.mjs'
 import { lockStore, readJson, sha256, writeAtomic } from './lib/files.mjs'
-import { MODEL, SERVER_OPTIONS, paintCanvas, serverFrom } from './lib/image-server.mjs'
+import { SERVER_OPTIONS, paintCanvas, paintModel, serverFrom } from './lib/image-server.mjs'
 import { decodeImage, encodePng } from './lib/raster.mjs'
 import { LOCAL_STORE_DIR, ROOT, itemDir, pixelWorkDir, versionName } from './lib/store.mjs'
 import { decodeLoop, encodeLoop, enlarge } from './pixel/encode.mjs'
@@ -29,7 +29,7 @@ Cleans up a screen recording of pixel art and carries it on to fill the screen.
   bun tools/restore.mjs <recipe.json>
 
   --draft             Everything stays in store/_work/pixel/
-  --api-base <url>    (default: http://127.0.0.1:8081/v1)
+  --api-base <url>    (default: OUTPAINT_API_BASE in .env)
   --timeout-ms <n>    Longest wait for the image server (default: 600000)
 `
 
@@ -82,7 +82,7 @@ function trimmed(clip, [left, top, right, bottom] = [0, 0, 0, 0]) {
 async function loadPainting(shape, clip, plan, { work, server, name, log }) {
   const job = { prompt: `${shape.prompt} ${STYLE}`, size: `${plan.width}x${plan.height}` }
   const png = encodePng(drawCanvas(clip, plan))
-  const key = sha256(JSON.stringify([MODEL, job, shape.seed, sha256(png)])).slice(0, 10)
+  const key = sha256(JSON.stringify([paintModel(), job, shape.seed, sha256(png)])).slice(0, 10)
   const file = path.join(work, `${name}-around-${key}.png`)
   if (!fs.existsSync(file)) {
     log(`  painting around the ${name} version…`)

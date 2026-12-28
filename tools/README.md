@@ -16,7 +16,7 @@ Everything that makes or prepares wallpapers. Run the commands from the root of 
 
 ## Before you start
 
-- The image server must run at `http://127.0.0.1:8081/v1`, with its key as `RUNE_API_KEY` in `.env`. If it does not answer, start Docker Desktop. A picture takes one to two minutes. `live`, `suggest`, `add` and `tools/live.mjs` need no server.
+- The image server's address is `OUTPAINT_API_BASE` in `.env`, or `--api-base` for one run, and its key is `RUNE_API_KEY`. The models are set there too: `OUTPAINT_MODEL` paints in every tool, and `CUTOUT_MODEL` finds single things for pixel art. None of these has a fallback. Another `OUTPAINT_MODEL` makes earlier outpaints out of date, so the next run makes them again. If it does not answer, start Docker Desktop. A picture takes one to two minutes. `live`, `suggest`, `add` and `tools/live.mjs` need no server.
 - `ffmpeg` comes from `FFMPEG`, else `tools/bin/ffmpeg.exe`, else `PATH`.
 - Every tool has `--help`. Only one tool at a time can save to `store/`, but `--draft` runs beside it.
 
@@ -197,6 +197,8 @@ bun tools/outpaint.mjs --registry nature --id aurora-night-sky --overwrite --see
 ```
 
 The whole original stays in every version with its own pixels. The model only paints around it, and only the outer 24 pixels are blended. If it misreads a picture, say what continues where on the item: `"scene": { "portrait": "the sky rises far above, and the wet sand continues far below" }`.
+
+The added part is lined up with the original in short stretches along the seam. "The seam shows" means that shapes do not meet there or that a line runs along it, judged against how varied the picture is, so dense leaves or stone alone do not cause it. Another `--seed` or a `scene` helps then.
 
 ## Fix a bad result
 

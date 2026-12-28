@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { findVariation, originalOf } from '../lib/collections.mjs'
 import { sha256, writeAtomic } from '../lib/files.mjs'
-import { MODEL, paintCanvas, paintScene } from '../lib/image-server.mjs'
+import { paintCanvas, paintModel, paintScene } from '../lib/image-server.mjs'
 import { decodeImage, encodePng, resizeImage } from '../lib/raster.mjs'
 import { outpaint } from '../outpaint/pipeline.mjs'
 import { planLayout, sceneFor } from '../outpaint/plan.mjs'
@@ -21,7 +21,7 @@ const up = (v) => Math.ceil(v / 32) * 32
 const load = (file) => decodeImage(fs.readFileSync(file))
 
 async function kept(work, name, from, log, make) {
-  const file = path.join(work, `${name}-${key([MODEL, ...from])}.png`)
+  const file = path.join(work, `${name}-${key([paintModel(), ...from])}.png`)
   if (!fs.existsSync(file)) {
     const started = Date.now()
     writeAtomic(file, await make())

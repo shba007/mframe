@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
 import { tempDir } from '../../outpaint/__tests__/helpers.mjs'
 import { publish } from '../../pixel/convert.mjs'
 import { requireSpace, writeAtomic } from '../files.mjs'
-import { FatalError, cutOut, paintScene, serverFrom } from '../image-server.mjs'
+import { FatalError, cutOut, paintScene, requireModel, serverFrom } from '../image-server.mjs'
 import { runJobs } from '../run.mjs'
 
 const quiet = { log() {}, error() {} }
@@ -126,6 +126,20 @@ describe('asking the image server', () => {
     expect(() => serverFrom({ 'api-base': 'http://a/', 'timeout-ms': 'x' }, {})).toThrow('timeout')
     expect(serverFrom({ 'api-base': 'http://a/', 'timeout-ms': '5000' }, {}).apiBase).toBe(
       'http://a',
+    )
+  })
+
+  it('takes the address from the settings, and only misses it when something is sent', async () => {
+    const env = { OUTPAINT_API_BASE: 'http://set:1/v1/' }
+    const time = { 'timeout-ms': '5000' }
+    expect(serverFrom(time, env).apiBase).toBe('http://set:1/v1')
+    expect(serverFrom({ ...time, 'api-base': 'http://given/v1' }, env).apiBase).toBe(
+      'http://given/v1',
+    )
+    const none = serverFrom(time, {})
+    await expect(requireModel(none)).rejects.toThrow(/OUTPAINT_API_BASE/)
+    await expect(paintScene(none, { prompt: 'p', size: '64x64', seed: 1 })).rejects.toThrow(
+      /OUTPAINT_API_BASE/,
     )
   })
 })

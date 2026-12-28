@@ -23,7 +23,7 @@ const HELP = `MFrame Variations
   --collection <name>  Only this collection
   --id <id>[,<id>]     Only these wallpapers
   --kind <kind>[,...]  Only ${Object.keys(KINDS).join(', ')}
-  --api-base <url>     (default: http://127.0.0.1:8081/v1)
+  --api-base <url>     (default: OUTPAINT_API_BASE in .env)
   --timeout-ms <n>     Longest wait for one picture (default: 600000)
 
 ${Object.entries(KINDS)

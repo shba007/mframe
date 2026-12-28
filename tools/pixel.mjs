@@ -40,7 +40,7 @@ const HELP = `MFrame Pixel Art
 
   --draft             Look first: everything stays in store/_work/pixel/<id>/draft/
   --shape <16:9>      With --draft: only this shape, still and moving, to see it sooner
-  --api-base <url>    (default: http://127.0.0.1:8081/v1)
+  --api-base <url>    (default: OUTPAINT_API_BASE in .env)
   --timeout-ms <n>    Longest wait for one picture (default: 600000)
 
 People are never repainted and never move. NSFW is skipped.

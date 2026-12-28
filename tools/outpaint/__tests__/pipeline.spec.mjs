@@ -3,7 +3,13 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import { FatalError, MODEL, paintCanvas, requireModel } from '../../lib/image-server.mjs'
+import {
+  FatalError,
+  cutoutModel,
+  paintCanvas,
+  paintModel,
+  requireModel,
+} from '../../lib/image-server.mjs'
 import { processRegistry, validateRegistry } from '../pipeline.mjs'
 import { decodeImage, encodePng } from '../../lib/raster.mjs'
 import { loadPicture } from '../../lib/source.mjs'
@@ -268,7 +274,7 @@ describe('image server', () => {
   const send = (res, status, body) =>
     res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
 
-  it('asks for the fixed model and returns its picture', async () => {
+  it('asks for the model that is set and returns its picture', async () => {
     let body = ''
     const apiBase = await serve((req, res) => {
       req.on('data', (part) => (body += part))
@@ -278,7 +284,15 @@ describe('image server', () => {
     })
     const bytes = await paintCanvas({ apiBase, apiKey: 'k', timeoutMs: 5000 }, job)
     expect(bytes.toString()).toBe('img')
-    expect(body).toContain(MODEL)
+    expect(body).toContain('test-paint-model')
+  })
+
+  it('says which setting is missing instead of taking another model', () => {
+    vi.stubEnv('OUTPAINT_MODEL', '')
+    vi.stubEnv('CUTOUT_MODEL', undefined)
+    expect(paintModel).toThrow(/OUTPAINT_MODEL/)
+    expect(cutoutModel).toThrow(/CUTOUT_MODEL/)
+    vi.unstubAllEnvs()
   })
 
   it('tells errors worth another try from those that are not', async () => {

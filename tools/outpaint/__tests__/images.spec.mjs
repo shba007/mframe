@@ -87,7 +87,7 @@ describe.skipIf(!hasFfmpeg)('joining and checking', () => {
     const { report } = compose(own, paint({ shift: 6, gain: 0.9 }), plan)
     expect(report.move.dx).toBeCloseTo(6, 0)
     expect(report.move.dy).toBeCloseTo(6, 0)
-    expect(report.seamError).toBeLessThan(4)
+    expect(report.seam.ghost).toBeLessThan(4)
   })
 
   it('brings back colours that the model made greyer', () => {
@@ -96,7 +96,7 @@ describe.skipIf(!hasFfmpeg)('joining and checking', () => {
       const mean = (painted.data[i] + painted.data[i + 1] + painted.data[i + 2]) / 3
       for (let c = 0; c < 3; c++) painted.data[i + c] = painted.data[i + c] * 0.7 + mean * 0.3
     }
-    expect(compose(own, painted, plan).report.seamError).toBeLessThan(4)
+    expect(compose(own, painted, plan).report.seam.ghost).toBeLessThan(4)
   })
 
   it('notices bars that were left, lost colour and a wrong size', () => {
@@ -116,6 +116,113 @@ describe.skipIf(!hasFfmpeg)('joining and checking', () => {
     expect(findCopy(source, other, tall)).toBeLessThan(0.25)
     source.data.copy(other.data, 1620 * 1080 * 3)
     expect(findCopy(source, other, tall)).toBeGreaterThan(0.9)
+  })
+
+  describe('the seam', () => {
+    // A tall picture of which the middle is the original, so the right answer is known.
+    const whole = scene(320, 640, 11)
+    const tall = {
+      target: { width: 320, height: 640 },
+      canvas: { width: 320, height: 640 },
+      margin: { x: 0, y: 0 },
+      axis: 'y',
+      box: { x: 0, y: 220, width: 320, height: 200 },
+    }
+    const middle = {
+      width: 320,
+      height: 200,
+      data: Buffer.from(whole.data.subarray(220 * 320 * 3, 420 * 320 * 3)),
+    }
+    /** The whole picture with every pixel taken from where `from` says. */
+    const redraw = (from) => {
+      const data = Buffer.alloc(whole.data.length)
+      for (let y = 0; y < 640; y++)
+        for (let x = 0; x < 320; x++) {
+          const [u, v] = from(x, y).map(Math.round)
+          const at = (Math.min(639, Math.max(0, v)) * 320 + Math.min(319, Math.max(0, u))) * 3
+          whole.data.copy(data, (y * 320 + x) * 3, at, at + 3)
+        }
+      return { ...whole, data }
+    }
+    const judge = (painted) => {
+      const { image, report } = compose(middle, painted, tall)
+      return { ...report.seam, problems: checkResult(image, middle, tall, report).join() }
+    }
+
+    it('accepts fine detail that is only a pixel or so off', () => {
+      const speckled = redraw((x, y) => [x + Math.sin(y * 1.7 + x), y + Math.cos(x * 1.3)])
+      expect(judge(speckled).problems).toBe('')
+    })
+
+    it('undoes different small shifts at the two seams', () => {
+      const bent = redraw((x, y) => [x + (y < 320 ? 5 : -5), y])
+      const { image, report } = compose(middle, bent, tall)
+      expect(report.seam.ghost).toBeLessThan(4)
+      // Just above the original, the added part is where the whole picture has it.
+      let off = 0
+      for (let i = 210 * 320 * 3; i < 218 * 320 * 3; i++)
+        off += Math.abs(image.data[i] - whole.data[i]) / (8 * 320 * 3)
+      expect(off).toBeLessThan(4)
+    })
+
+    /** The picture with a mean of the pixels up to `r` away. */
+    const soften = (r) => {
+      const data = Buffer.alloc(whole.data.length)
+      for (let y = 0; y < 640; y++)
+        for (let x = 0; x < 320; x++)
+          for (let c = 0; c < 3; c++) {
+            let sum = 0
+            for (let v = y - r; v <= y + r; v++)
+              for (let u = x - r; u <= x + r; u++)
+                sum +=
+                  grainy.data[
+                    (Math.min(639, Math.max(0, v)) * 320 + Math.min(319, Math.max(0, u))) * 3 + c
+                  ]
+            data[(y * 320 + x) * 3 + c] = sum / (2 * r + 1) ** 2
+          }
+      return { ...whole, data }
+    }
+    // Leaves and stone are full of fine detail, unlike the blocks of the plain scene.
+    const grainy = { ...whole, data: Buffer.from(whole.data) }
+    let next = 5
+    for (let i = 0; i < grainy.data.length; i += 3) {
+      next = (next * 48271) % 2147483647
+      for (let c = 0; c < 3; c++)
+        grainy.data[i + c] = Math.min(255, Math.max(0, grainy.data[i + c] + (next % 41) - 20))
+    }
+    const sharp = {
+      ...middle,
+      data: Buffer.from(grainy.data.subarray(220 * 320 * 3, 420 * 320 * 3)),
+    }
+
+    it('gives a soft added part the sharpness of the original', () => {
+      const faded = soften(1)
+      // Half as sharp, as the model draws it.
+      for (let i = 0; i < faded.data.length; i++)
+        faded.data[i] = Math.round((faded.data[i] + grainy.data[i]) / 2)
+      const { image, report } = compose(sharp, faded, tall)
+      expect(report.detail.top.fine).toBeGreaterThan(1.5)
+      expect(checkResult(image, sharp, tall, report)).toEqual([])
+      const fine = (y) => {
+        let sum = 0
+        for (let i = y * 320 * 3; i < (y + 10) * 320 * 3 - 3; i++)
+          sum += Math.abs(image.data[i] - image.data[i + 3]) / (10 * 320 * 3)
+        return sum
+      }
+      expect(fine(205) / fine(260)).toBeGreaterThan(0.75)
+    })
+
+    it('notices an added part that stays blurry', () => {
+      const { image, report } = compose(sharp, soften(3), tall)
+      expect(checkResult(image, sharp, tall, report).join()).toMatch(/is blurry/)
+    })
+
+    it('notices shapes that do not meet, and a picture cut along the seam', () => {
+      const inside = (y) => y >= 244 && y < 396
+      expect(judge(redraw((x, y) => [inside(y) ? x : 319 - x, y])).problems).toMatch(/do not meet/)
+      const own = (y) => y >= 220 && y < 420
+      expect(judge(redraw((x, y) => [own(y) ? x : 319 - x, y])).problems).toMatch(/a line runs/)
+    })
   })
 
   it('notices a different picture and a changed original', () => {
