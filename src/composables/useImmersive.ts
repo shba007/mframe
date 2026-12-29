@@ -1,12 +1,6 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { isTauriRuntime } from '@/services/native'
-
-declare global {
-  interface Window {
-    /** Added by `MainActivity.kt` on Android. */
-    MFrameAndroid?: { setImmersive(on: boolean): void }
-  }
-}
+import '@/utils/localNetwork'
 
 async function keepScreenAwake(): Promise<() => Promise<void>> {
   try {

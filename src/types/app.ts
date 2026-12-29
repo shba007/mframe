@@ -119,6 +119,31 @@ export interface AppSnapshot {
   pairingPinTtl: number
   activeWallpaper: ActiveWallpaperState | null
   peers: DiscoveredPeer[]
+  /** Why other devices cannot reach this one, if they cannot. */
+  serverProblem?: string | null
+}
+
+export type DeliveryOutcome = 'synced' | 'offline' | 'needs-pairing' | 'needs-update' | 'failed'
+
+/** What became of a wallpaper that was sent to a paired device. */
+export interface Delivery {
+  deviceId: string
+  name: string
+  outcome: DeliveryOutcome
+}
+
+export interface SyncResult {
+  title: string
+  /** Sent again later to a device that had missed it. */
+  catchUp: boolean
+  devices: Delivery[]
+}
+
+/** What a look at the paired devices found, by name. */
+export interface SyncCheck {
+  snapshot: AppSnapshot
+  answered: string[]
+  silent: string[]
 }
 
 export interface WallpaperProgress {

@@ -34,7 +34,11 @@ Paired devices always settle on the newest wallpaper, wherever it was picked.
 
 - **Chains work.** If A is paired with B, and B with C, a wallpaper picked on A reaches C through B, and the other way round. A and C do not become paired. Pictures and videos that exist only on A travel along.
 - **A lost pairing shows.** If a device no longer accepts another one, it is marked "Needs pairing again" on the Devices page, and every wallpaper that does not get there is reported with a **Pair again** button. Removing a pairing tells the other device.
-- **Offline devices catch up.** Every running device compares wallpapers with its paired devices at launch and every two minutes. B keeps the files, so A may be gone by then. MFrame has to be running on a device for it to receive or pass on anything.
+- **Offline devices catch up.** Every running device compares wallpapers with its paired devices at launch, when the app comes back to the front, and every two minutes. A wallpaper that did not download or could not be set is tried again, less and less often. B keeps the files, so A may be gone by then. MFrame has to be running on a device for it to receive or pass on anything.
+- **NSFW stays here.** Wallpapers of an NSFW collection are only sent if that is turned on for each one. They then go to the paired devices and no further. Devices with an older MFrame do not get them, because it would pass them on.
+- **Pairing needs the Devices page.** Other devices can pair only while it is open, and for a minute after. After too many wrong codes everyone waits a minute.
+- **Port 47831 must be free.** If another program has it, the Devices page says so. MFrame keeps a small log (`mframe.log`, at most 1 MB in two files) in the app's log folder, without titles, addresses, keys or codes.
+- **Android 17 asks first.** From that version on, the phone lets MFrame reach other devices only after the user allows "Nearby devices".
 - **Each device decides for itself.** With _Auto-apply synced wallpapers_ off, a device keeps its own wallpaper and still passes the new one on.
 - **Every screen gets its own shape.** A wallpaper travels with all shapes of the chosen motion and style, and each device takes the one that fits it. Choosing a shape by hand sends only that one.
 - All devices in a chain need version 0.1.8 or later: older ones refuse wallpapers that come from a device they are not paired with.

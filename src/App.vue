@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
-import { useClipboard } from '@vueuse/core'
+import { useClipboard, useEventListener } from '@vueuse/core'
 import BottomDock from '@/components/BottomDock.vue'
 import WindowTitlebar from '@/components/WindowTitlebar.vue'
 import { useWallpaperStore } from '@/stores/wallpaper'
@@ -24,6 +24,12 @@ initDarkMode()
 onMounted(() => {
   void store.init()
 })
+
+// Android also says so itself, for when only one of its own screens was in front.
+useEventListener(document, 'visibilitychange', () => {
+  if (document.visibilityState === 'visible') void store.checkOnOpening()
+})
+useEventListener(window, 'mframe-front', () => void store.checkOnOpening())
 
 function openSyncedWallpaper() {
   const synced = notify.syncToast.value

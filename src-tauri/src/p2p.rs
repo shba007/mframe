@@ -18,9 +18,10 @@ use totp_rs::Totp;
 
 use crate::live;
 use crate::models::{
-    ActiveWallpaperState, AppSettings, AppSnapshot, DiscoveredPeer, PairRequest, PairResponse,
-    PairedPeerRecord, PairingLost, PersistedState, StateResponse, SyncRequest, UnpairRequest,
-    WallpaperItem, WallpaperProgress, current_platform, now_ms,
+    ActiveWallpaperState, AppSettings, AppSnapshot, CheckReport, Delivery, DiscoveredPeer, Outcome,
+    PairRequest, PairResponse, PairedPeerRecord, PairingLost, PersistedState, StateResponse,
+    SyncRequest, SyncResult, UnpairRequest, WallpaperItem, WallpaperProgress, current_platform,
+    now_ms,
 };
 use crate::peer_files::PeerFiles;
 use crate::{collections, peer_files, wallpaper};
@@ -31,6 +32,21 @@ pub const SERVICE_TYPE: &str = "_mframe._tcp.local.";
 /// How often paired devices compare notes, so one that was offline catches up.
 const RECONCILE_EVERY: Duration = Duration::from_secs(120);
 
+/// What this version understands. 2: `only_for`. Versions before it do not say.
+pub const PROTOCOL: u32 = 2;
+const PROTOCOL_HEADER: &str = "x-mframe-protocol";
+
+/// How long to wait before trying a wallpaper again that did not get on the screen. Doubles
+/// every time, up to the second one.
+const RETRY_AFTER: Duration = Duration::from_secs(110);
+const RETRY_AT_MOST: Duration = Duration::from_secs(30 * 60);
+/// After this many tries only opening the app or "Sync now" tries again.
+const RETRY_TIMES: u32 = 8;
+
+/// How long pairing stays possible after the devices page said it is open.
+const PAIRING_GRACE: Duration = Duration::from_secs(60);
+/// Wrong codes from all addresses together, within `PAIR_WINDOW`.
+const PAIR_MAX_FAILURES_OVERALL: usize = 20;
 const PAIR_MAX_FAILURES: u32 = 5;
 const PAIR_WINDOW: Duration = Duration::from_secs(60);
 const PAIR_LOCKOUT: Duration = Duration::from_secs(60);
@@ -53,10 +69,17 @@ pub struct PairRateLimitEntry {
 #[derive(Default)]
 pub struct PairRateLimiter {
     entries: HashMap<IpAddr, PairRateLimitEntry>,
+    /// When the wrong codes came in, whoever sent them.
+    overall: Vec<Instant>,
 }
 
 impl PairRateLimiter {
     pub fn check_allowed(&mut self, ip: IpAddr, now: Instant) -> bool {
+        self.overall
+            .retain(|at| now.duration_since(*at) < PAIR_WINDOW);
+        if self.overall.len() >= PAIR_MAX_FAILURES_OVERALL {
+            return false;
+        }
         if let Some(entry) = self.entries.get_mut(&ip) {
             if let Some(until) = entry.locked_until {
                 if now < until {
@@ -75,6 +98,10 @@ impl PairRateLimiter {
     }
 
     pub fn record_failure(&mut self, ip: IpAddr, now: Instant) {
+        self.overall.push(now);
+        // Addresses that were quiet for a while need no entry.
+        self.entries
+            .retain(|_, entry| now.duration_since(entry.window_start) < PAIR_WINDOW + PAIR_LOCKOUT);
         let entry = self.entries.entry(ip).or_insert(PairRateLimitEntry {
             failures: 0,
             window_start: now,
@@ -112,6 +139,10 @@ pub struct AppRuntime {
     pub files: PeerFiles,
     /// The wallpaper whose download failed last. It is tried again, but reported once.
     pub failed_sync: Arc<Mutex<Option<String>>>,
+    /// When to try the wallpaper again that is not on the screen yet.
+    pub retry: Arc<Mutex<Option<Retry>>>,
+    /// How many wallpapers are being fetched or put on the screen right now.
+    pub applying: Arc<AtomicUsize>,
     /// One save at a time, so an older state never ends up over a newer one.
     pub save_lock: Arc<Mutex<()>>,
     /// What the tests would have seen on screen.
@@ -127,7 +158,81 @@ pub struct RuntimeInner {
     pub paired_peers: Vec<PairedPeerRecord>,
     pub discovered: HashMap<String, DiscoveredPeer>,
     pub active_wallpaper: Option<ActiveWallpaperState>,
+    /// See `PersistedState`.
+    pub unapplied: Option<String>,
+    /// Why other devices cannot reach this one, if they cannot.
+    pub server_problem: Option<String>,
+    /// Other devices can pair until then.
+    pub pairing_until: Option<Instant>,
     pub totp: Totp,
+}
+
+impl RuntimeInner {
+    /// Makes a wallpaper from another device the active one. It stays `unapplied` until it is
+    /// on the screen, so that a failure on the way there is not the end of it.
+    pub fn adopt(&mut self, state: ActiveWallpaperState) {
+        self.unapplied = self.settings.auto_apply.then(|| state.key());
+        self.active_wallpaper = Some(state);
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Retry {
+    key: String,
+    tries: u32,
+    at: Instant,
+}
+
+impl Retry {
+    /// The next one after `last` for the wallpaper with this key.
+    fn after(last: Option<&Self>, key: String, now: Instant) -> Self {
+        let tries = last.filter(|r| r.key == key).map_or(0, |r| r.tries) + 1;
+        let wait = RETRY_AFTER * 2u32.pow((tries - 1).min(10));
+        Self {
+            key,
+            tries,
+            at: now + wait.min(RETRY_AT_MOST),
+        }
+    }
+
+    fn is_due(&self, now: Instant) -> bool {
+        self.tries < RETRY_TIMES && now >= self.at
+    }
+}
+
+/// Counts in `applying` for as long as it lives.
+struct Busy(Arc<AtomicUsize>);
+
+impl Busy {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count.clone())
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// A line for the log file, which must not name what someone looks at: no titles, addresses or
+/// paths. Those are quoted, or hold a slash.
+pub fn loggable(message: &str) -> String {
+    let message = match (message.find('\''), message.rfind('\'')) {
+        (Some(from), Some(to)) if from < to => {
+            format!("{}'…'{}", &message[..from], &message[to + 1..])
+        }
+        _ => message.to_string(),
+    };
+    let hide = |word: &str| {
+        if word.contains(['/', '\\']) {
+            "…".to_string()
+        } else {
+            word.to_string()
+        }
+    };
+    message.split(' ').map(hide).collect::<Vec<_>>().join(" ")
 }
 
 pub fn generate_totp() -> Totp {
@@ -176,11 +281,11 @@ fn constant_time_eq_str(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-pub fn is_paired_token(peers: &[PairedPeerRecord], token: &str) -> bool {
-    !token.is_empty()
-        && peers
-            .iter()
-            .any(|p| !p.token.is_empty() && constant_time_eq_str(&p.token, token))
+/// The paired device that has this token.
+pub fn paired_with<'a>(peers: &'a [PairedPeerRecord], token: &str) -> Option<&'a PairedPeerRecord> {
+    peers
+        .iter()
+        .find(|p| !token.is_empty() && constant_time_eq_str(&p.token, token))
 }
 
 fn detect_local_ipv4() -> String {
@@ -218,6 +323,9 @@ pub fn load_persisted(state_file: &PathBuf) -> PersistedState {
             Ok(mut parsed) => {
                 parsed.settings.registry_urls =
                     collections::migrate(&parsed.settings.registry_urls);
+                if let Some(active) = &mut parsed.active_wallpaper {
+                    active.keep_private();
+                }
                 return parsed;
             }
             Err(err) => {
@@ -240,6 +348,7 @@ pub fn load_persisted(state_file: &PathBuf) -> PersistedState {
         },
         paired_peers: Vec::new(),
         active_wallpaper: None,
+        unapplied: None,
     }
 }
 
@@ -290,6 +399,7 @@ impl AppRuntime {
                 settings: guard.settings.clone(),
                 paired_peers: guard.paired_peers.clone(),
                 active_wallpaper: guard.active_wallpaper.clone(),
+                unapplied: guard.unapplied.clone(),
             }
         };
         if let Some(parent) = self.state_file.parent() {
@@ -355,6 +465,7 @@ impl AppRuntime {
             pairing_pin_ttl: current_totp_ttl(&guard.totp),
             active_wallpaper: guard.active_wallpaper.clone(),
             peers,
+            server_problem: guard.server_problem.clone(),
         }
     }
 
@@ -363,12 +474,14 @@ impl AppRuntime {
         self.emit("app-snapshot-updated", snap);
     }
 
-    /// Makes a wallpaper chosen on this device the active one.
+    /// Makes a wallpaper chosen on this device the active one. A private one is for the devices
+    /// that are paired now, and goes no further.
     pub async fn pick(
         &self,
         item: WallpaperItem,
         target: String,
         sync_to_peers: bool,
+        private: bool,
     ) -> ActiveWallpaperState {
         self.sync_gen.fetch_add(1, Ordering::Relaxed);
         let mut guard = self.inner.write().await;
@@ -378,7 +491,10 @@ impl AppRuntime {
         let timestamp = now_ms().max(replaced + 1);
         // When syncing, all screens change at one shared moment.
         let shared_moment = sync_to_peers && !guard.paired_peers.is_empty();
+        let ids = guard.paired_peers.iter().map(|p| p.device_id.clone());
+        let only_for = (private || item.looks_private()).then(|| ids.collect());
         let active = ActiveWallpaperState {
+            only_for,
             item,
             timestamp,
             apply_at_ms: shared_moment.then(|| now_ms() + 1800),
@@ -390,14 +506,15 @@ impl AppRuntime {
             local_only: !sync_to_peers,
         };
         guard.active_wallpaper = Some(active.clone());
+        guard.unapplied = None;
         active
     }
 
     /// Sends a wallpaper to the paired devices that do not have it yet: all of them for a pick
     /// made here, all but the sender for one that came from another device. That way it gets
     /// from A through B to C. Devices that have it already ignore it, so it cannot circle.
-    /// Counts the devices that took it in `reached`.
-    pub async fn broadcast_wallpaper(&self, state: ActiveWallpaperState, reached: &AtomicUsize) {
+    /// Returns what became of it on each device.
+    pub async fn broadcast_wallpaper(&self, state: ActiveWallpaperState) -> Vec<Delivery> {
         let peers: Vec<_> = {
             let guard = self.inner.read().await;
             let knows = |id: &str| {
@@ -406,12 +523,12 @@ impl AppRuntime {
             guard
                 .paired_peers
                 .iter()
-                .filter(|p| !knows(&p.device_id))
+                .filter(|p| !knows(&p.device_id) && state.may_reach(&p.device_id))
                 .cloned()
                 .collect()
         };
         if peers.is_empty() {
-            return;
+            return Vec::new();
         }
         if state.source_device_id != self.inner.read().await.settings.device_id {
             let files = self.files.clone();
@@ -419,15 +536,15 @@ impl AppRuntime {
             tauri::async_runtime::spawn(async move { files.get_all(&state).await });
         }
 
-        self.push(&state, peers, reached).await;
+        self.push(&state, peers, false).await
     }
 
     async fn push(
         &self,
         state: &ActiveWallpaperState,
         peers: Vec<PairedPeerRecord>,
-        reached: &AtomicUsize,
-    ) {
+        catch_up: bool,
+    ) -> Vec<Delivery> {
         let picked_here = state.source_device_id == self.inner.read().await.settings.device_id;
         let missed = picked_here.then(|| state.item.title.clone());
         let state = peer_files::for_peers(state);
@@ -438,6 +555,16 @@ impl AppRuntime {
             let client = self.http_client.clone();
             let req_state = state.clone();
             tasks.push(tauri::async_runtime::spawn(async move {
+                // An older version would pass a private wallpaper on.
+                if req_state.only_for.is_some() {
+                    match ask_state(&client, &peer).await {
+                        Answer::Accepted(body) if protocol_of(&body) < PROTOCOL => {
+                            return (peer, Answer::Failed(0));
+                        }
+                        Answer::Accepted(_) => {}
+                        other => return (peer, other),
+                    }
+                }
                 let url = format_peer_url(&peer.host, peer.port, "/sync");
                 let req = SyncRequest {
                     token: peer.token.clone(),
@@ -450,33 +577,70 @@ impl AppRuntime {
                     .send()
                     .await
                 {
-                    Ok(resp) => Some((peer, Answer::read(resp).await)),
+                    Ok(resp) => (peer, Answer::read(resp).await),
                     Err(err) => {
-                        log::warn!(
-                            "Failed to push sync to {} ({}:{}): {err}",
-                            peer.name,
-                            peer.host,
-                            peer.port
-                        );
-                        None
+                        log::warn!("{} did not take the wallpaper: {err}", peer.name);
+                        (peer, Answer::Silent)
                     }
                 }
             }));
         }
 
+        let mut devices = Vec::new();
         for task in tasks {
-            match task.await {
-                Ok(Some((peer, Answer::Accepted(_)))) => {
-                    reached.fetch_add(1, Ordering::Relaxed);
+            let Ok((peer, answer)) = task.await else {
+                continue;
+            };
+            let outcome = match answer {
+                Answer::Accepted(_) => {
                     self.pairing_works(&peer).await;
+                    Outcome::Synced
                 }
-                Ok(Some((peer, Answer::Refused(by)))) => {
+                Answer::Refused(by) => {
                     self.pairing_refused(&peer, by.as_deref(), missed.clone())
                         .await;
+                    Outcome::NeedsPairing
                 }
-                _ => {}
-            }
+                Answer::Failed(protocol) if protocol < PROTOCOL => Outcome::NeedsUpdate,
+                Answer::Failed(_) => Outcome::Failed,
+                Answer::Silent => Outcome::Offline,
+            };
+            self.set_online(&peer.device_id, outcome != Outcome::Offline)
+                .await;
+            devices.push(Delivery {
+                device_id: peer.device_id,
+                name: peer.name,
+                outcome,
+            });
         }
+        if let Some(title) = missed.filter(|_| !devices.is_empty()) {
+            self.emit(
+                "sync-result",
+                SyncResult {
+                    title,
+                    catch_up,
+                    devices: devices.clone(),
+                },
+            );
+        }
+        devices
+    }
+
+    /// Shows whether a device answers. Discovery alone takes over an hour to notice that one
+    /// has left without saying so.
+    async fn set_online(&self, device_id: &str, online: bool) {
+        {
+            let mut guard = self.inner.write().await;
+            let Some(peer) = guard
+                .discovered
+                .get_mut(device_id)
+                .filter(|peer| peer.online != online)
+            else {
+                return;
+            };
+            peer.online = online;
+        }
+        self.emit_snapshot().await;
     }
 
     /// A paired device does not know the token any more. The user hears of it once, and
@@ -578,7 +742,7 @@ impl AppRuntime {
     fn pass_on(&self, state: &ActiveWallpaperState) {
         let (rt, state) = (self.clone(), state.clone());
         tauri::async_runtime::spawn(async move {
-            rt.broadcast_wallpaper(state, &AtomicUsize::new(0)).await
+            rt.broadcast_wallpaper(state).await;
         });
     }
 
@@ -596,6 +760,7 @@ impl AppRuntime {
         state: ActiveWallpaperState,
         default_target: String,
     ) {
+        let _busy = Busy::new(&self.applying);
         let my_gen = self.sync_gen.fetch_add(1, Ordering::Relaxed) + 1;
         // Bail early before downloading if a newer wallpaper has already won.
         if self.is_outdated(&state).await {
@@ -606,13 +771,15 @@ impl AppRuntime {
             .item
             .resolve_url_for_platform(current_platform())
             .to_string();
+        // A bundled picture is read through the app; for the others it only shows progress.
+        let is_quiet = self.is_known_failure(&state).await && !target_url.starts_with("/store/");
         let path = match wallpaper::download_and_prepare(
             &self.http_client,
             &target_url,
             &state.item.id,
             state.item.sha256.as_deref(),
             &self.cache_dir,
-            self.app_handle.as_ref(),
+            self.app_handle.as_ref().filter(|_| !is_quiet),
             &state.item.title,
         )
         .await
@@ -620,12 +787,81 @@ impl AppRuntime {
             Ok(p) => p,
             Err(err) => {
                 self.report_download_failure(&state, &err).await;
+                self.try_again_later(&state).await;
                 return;
             }
         };
 
         self.apply_downloaded_wallpaper(state, path, default_target, my_gen)
             .await;
+    }
+
+    /// Tries the active wallpaper again if it did not get on the screen: once its waiting time
+    /// is over, or right away if the user asks.
+    pub async fn retry_unapplied(&self, right_away: bool) {
+        if self.applying.load(Ordering::Relaxed) > 0 {
+            return;
+        }
+        let (state, target) = {
+            let guard = self.inner.read().await;
+            let Some(state) = guard.active_wallpaper.as_ref().filter(|active| {
+                guard.settings.auto_apply && guard.unapplied.as_ref() == Some(&active.key())
+            }) else {
+                return;
+            };
+            (state.clone(), guard.settings.default_remote_target.clone())
+        };
+        let is_early = self
+            .retry
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|retry| retry.key == state.key() && !retry.is_due(Instant::now()));
+        if is_early && !right_away {
+            return;
+        }
+        if !peer_files::check_incoming(&state.item, current_platform()).unwrap_or(false) {
+            return self.apply_synced_wallpaper(state, target).await;
+        }
+        let _busy = Busy::new(&self.applying);
+        let my_gen = self.sync_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        match self.files.get_image(&state, None).await {
+            Ok(path) => {
+                self.apply_downloaded_wallpaper(state, path, target, my_gen)
+                    .await
+            }
+            Err(err) => {
+                self.report_download_failure(&state, &err).await;
+                self.try_again_later(&state).await;
+            }
+        }
+    }
+
+    async fn try_again_later(&self, state: &ActiveWallpaperState) {
+        let mut retry = self.retry.lock().await;
+        *retry = Some(Retry::after(retry.as_ref(), state.key(), Instant::now()));
+    }
+
+    async fn is_known_failure(&self, state: &ActiveWallpaperState) -> bool {
+        self.failed_sync.lock().await.as_ref() == Some(&state.key())
+    }
+
+    /// It is on the screen, so it needs no more tries.
+    async fn note_applied(&self, state: &ActiveWallpaperState) {
+        let key = Some(state.key());
+        {
+            let mut guard = self.inner.write().await;
+            if guard.unapplied != key {
+                return;
+            }
+            guard.unapplied = None;
+        }
+        self.failed_sync
+            .lock()
+            .await
+            .take_if(|k| Some(&*k) == key.as_ref());
+        *self.retry.lock().await = None;
+        self.persist().await;
     }
 
     async fn report_download_failure(&self, state: &ActiveWallpaperState, err: &str) {
@@ -641,7 +877,7 @@ impl AppRuntime {
             WallpaperProgress {
                 id: Some(state.item.id.clone()),
                 title: state.item.title.clone(),
-                stage: "Failed to download wallpaper".to_string(),
+                stage: "Download failed · trying again later".to_string(),
                 progress: 100,
             },
         );
@@ -685,7 +921,8 @@ impl AppRuntime {
         let adopted = {
             let _one_at_a_time = self.peer_fetch_lock.lock().await;
             // Without an apply to follow, progress would never reach 100%.
-            let progress = self.app_handle.as_ref().filter(|_| auto_apply);
+            let is_quiet = self.is_known_failure(&state).await;
+            let progress = self.app_handle.as_ref().filter(|_| auto_apply && !is_quiet);
             let download = self.files.get_image(&state, progress);
             peer_files::fetch_then_adopt(&self.inner, &state, download).await
         };
@@ -716,6 +953,8 @@ impl AppRuntime {
         default_target: String,
         my_gen: u64,
     ) {
+        let _busy = Busy::new(&self.applying);
+        let is_quiet = self.is_known_failure(&state).await;
         if self.sync_gen.load(Ordering::Relaxed) != my_gen {
             log::info!(
                 "Superseded synced wallpaper '{}' after download",
@@ -735,7 +974,7 @@ impl AppRuntime {
 
         if let Some(target_ms) = state.apply_at_ms {
             let remaining = (target_ms - now_ms()).min(3000);
-            if remaining > 0 {
+            if remaining > 0 && !is_quiet {
                 self.emit(
                     "wallpaper-progress",
                     WallpaperProgress {
@@ -745,6 +984,8 @@ impl AppRuntime {
                         progress: 82,
                     },
                 );
+            }
+            if remaining > 0 {
                 tokio::time::sleep(std::time::Duration::from_millis(remaining as u64)).await;
             }
         }
@@ -763,20 +1004,30 @@ impl AppRuntime {
             return;
         }
 
-        self.emit(
-            "wallpaper-progress",
-            WallpaperProgress {
-                id: Some(state.item.id.clone()),
-                title: state.item.title.clone(),
-                stage: "Applying synced wallpaper...".to_string(),
-                progress: 88,
-            },
-        );
+        if !is_quiet {
+            self.emit(
+                "wallpaper-progress",
+                WallpaperProgress {
+                    id: Some(state.item.id.clone()),
+                    title: state.item.title.clone(),
+                    stage: "Applying synced wallpaper...".to_string(),
+                    progress: 88,
+                },
+            );
+        }
         let stage = match self.show(&state, path, &default_target).await {
-            Ok(_) => "Synced wallpaper applied",
+            Ok(_) => {
+                self.note_applied(&state).await;
+                "Synced wallpaper applied"
+            }
             Err(err) => {
                 log::error!("Failed to apply synced wallpaper: {err}");
-                "Failed to apply wallpaper"
+                self.try_again_later(&state).await;
+                // Reported once; after that only success is news.
+                if self.failed_sync.lock().await.replace(state.key()) == Some(state.key()) {
+                    return;
+                }
+                "Could not set it · trying again later"
             }
         };
         self.emit(
@@ -893,7 +1144,8 @@ impl AppRuntime {
         .await
     }
 
-    pub async fn reconcile_with_peers(&self) {
+    /// Compares notes with all paired devices, and says which of them answered.
+    pub async fn reconcile_with_peers(&self) -> CheckReport {
         let (peers, current, my_id, auto_apply, default_target) = {
             let guard = self.inner.read().await;
             (
@@ -910,15 +1162,8 @@ impl AppRuntime {
         for peer in peers {
             let client = self.http_client.clone();
             tasks.push(tauri::async_runtime::spawn(async move {
-                let url = format_peer_url(&peer.host, peer.port, "/state");
-                let resp = client
-                    .get(url)
-                    .timeout(std::time::Duration::from_secs(3))
-                    .header("x-peer-token", &peer.token)
-                    .send()
-                    .await
-                    .ok()?;
-                Some((peer, Answer::read(resp).await))
+                let answer = ask_state(&client, &peer).await;
+                (peer, answer)
             }));
         }
 
@@ -926,14 +1171,20 @@ impl AppRuntime {
         let mut newest: Option<(ActiveWallpaperState, bool)> = None;
         let mut behind: Vec<PairedPeerRecord> = Vec::new();
         let mut responded_peers: Vec<PairedPeerRecord> = Vec::new();
+        let mut report = CheckReport::default();
         for task in tasks {
             let (peer, answer) = match task.await {
-                Ok(Some((peer, Answer::Refused(by)))) => {
+                Ok((peer, Answer::Refused(by))) => {
                     self.pairing_refused(&peer, by.as_deref(), None).await;
                     continue;
                 }
-                Ok(Some(answered)) => answered,
-                _ => continue,
+                Ok((peer, Answer::Silent)) => {
+                    self.set_online(&peer.device_id, false).await;
+                    report.silent.push(peer.name);
+                    continue;
+                }
+                Ok(answered) => answered,
+                Err(_) => continue,
             };
             if let Answer::Accepted(body) = answer
                 && let Ok(StateResponse {
@@ -945,7 +1196,9 @@ impl AppRuntime {
                 self.pairing_works(&peer).await;
                 let remote = maybe_state.map(|state| peer_files::received(state, &peer.device_id));
                 // A device that missed our wallpaper is sent it, as it may not see us itself.
-                if let Some(ours) = current.as_ref().filter(|ours| !ours.local_only)
+                if let Some(ours) = current
+                    .as_ref()
+                    .filter(|ours| ours.may_reach(&peer.device_id))
                     && remote
                         .as_ref()
                         .is_none_or(|theirs| ours.is_newer_than(theirs))
@@ -965,7 +1218,10 @@ impl AppRuntime {
                         Err(err) => log::warn!("Ignoring wallpaper from {}: {err}", peer.name),
                     }
                 }
+                report.answered.push(peer.name.clone());
                 responded_peers.push(peer);
+            } else {
+                report.silent.push(peer.name);
             }
         }
 
@@ -997,7 +1253,7 @@ impl AppRuntime {
         if newest.is_none()
             && let Some(ours) = &current
         {
-            self.push(ours, behind, &AtomicUsize::new(0)).await;
+            self.push(ours, behind, true).await;
         }
 
         if let Some((winner, true)) = newest {
@@ -1008,9 +1264,9 @@ impl AppRuntime {
             {
                 let mut guard = self.inner.write().await;
                 if !peer_files::should_adopt(&guard, &winner) {
-                    return;
+                    return report;
                 }
-                guard.active_wallpaper = Some(winner.clone());
+                guard.adopt(winner.clone());
             }
             self.pass_on(&winner);
             self.persist().await;
@@ -1022,6 +1278,31 @@ impl AppRuntime {
         } else {
             self.emit_snapshot().await;
         }
+        report
+    }
+
+    /// Announces this device again, for those that missed it while it was away.
+    pub async fn announce(&self) {
+        let name = self.inner.read().await.settings.device_name.clone();
+        let _ = self.mdns_name_tx.send(name);
+    }
+
+    /// Lets other devices pair for a while. The devices page calls it as long as it is open.
+    pub async fn keep_pairing_open(&self) {
+        self.inner.write().await.pairing_until = Some(Instant::now() + PAIRING_GRACE);
+    }
+
+    /// Returns whether that is news.
+    async fn set_server_problem(&self, problem: Option<String>) -> bool {
+        {
+            let mut guard = self.inner.write().await;
+            if guard.server_problem == problem {
+                return false;
+            }
+            guard.server_problem = problem;
+        }
+        self.emit_snapshot().await;
+        true
     }
 }
 
@@ -1030,7 +1311,31 @@ enum Answer {
     Accepted(Vec<u8>),
     /// It does not know the token. Holds its device id, where it gives one.
     Refused(Option<String>),
-    Failed,
+    /// It answered, but could not do it. Holds the protocol it speaks.
+    Failed(u32),
+    /// It could not be reached.
+    Silent,
+}
+
+/// The protocol a device names in an answer, 0 if it does not.
+fn protocol_of(body: &[u8]) -> u32 {
+    let body: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    body["protocol"].as_u64().unwrap_or(0) as u32
+}
+
+/// Asks a paired device for its wallpaper.
+async fn ask_state(client: &reqwest::Client, peer: &PairedPeerRecord) -> Answer {
+    let sent = client
+        .get(format_peer_url(&peer.host, peer.port, "/state"))
+        .timeout(Duration::from_secs(3))
+        .header("x-peer-token", &peer.token)
+        .header(PROTOCOL_HEADER, PROTOCOL)
+        .send()
+        .await;
+    match sent {
+        Ok(resp) => Answer::read(resp).await,
+        Err(_) => Answer::Silent,
+    }
 }
 
 impl Answer {
@@ -1044,7 +1349,7 @@ impl Answer {
             Self::Refused(body["deviceId"].as_str().map(String::from))
         } else {
             log::warn!("A paired device answered {status}");
-            Self::Failed
+            Self::Failed(protocol_of(&body))
         }
     }
 }
@@ -1089,27 +1394,47 @@ fn best_address(addresses: &[Ipv4Addr], own: &str, known: Option<&str>) -> Optio
         .min_by_key(|ip| (!near(ip), !is_known(ip), *ip))
 }
 
-pub fn spawn_p2p_services(runtime: AppRuntime) {
-    // 1. Start embedded Axum peer server
-    let server_rt = runtime.clone();
-    tauri::async_runtime::spawn(async move {
-        let app = peer_routes(server_rt.clone());
-
-        let addr = SocketAddr::from(([0, 0, 0, 0], server_rt.port));
+/// Answers other devices. When the port is taken it says so, and tries again until it is free.
+async fn serve_peers(rt: AppRuntime, try_every: Duration) {
+    let addr = SocketAddr::from(([0, 0, 0, 0], rt.port));
+    loop {
         match tokio::net::TcpListener::bind(addr).await {
             Ok(listener) => {
-                log::info!("P2P sync server listening on {addr}");
+                log::info!("Listening on port {}", rt.port);
+                rt.set_server_problem(None).await;
+                let app = peer_routes(rt.clone());
                 let _ = axum::serve(
                     listener,
                     app.into_make_service_with_connect_info::<SocketAddr>(),
                 )
                 .await;
             }
-            Err(e) => {
-                log::error!("Failed to bind P2P server on {addr}: {e}");
+            Err(err) => {
+                let port = rt.port;
+                let problem = if err.kind() == std::io::ErrorKind::AddrInUse {
+                    format!(
+                        "Another program uses port {port}, which MFrame needs. Close that program; \
+                         MFrame tries again by itself."
+                    )
+                } else {
+                    format!(
+                        "The system does not let MFrame use port {port}. MFrame tries again by \
+                         itself; restarting this device can help."
+                    )
+                };
+                // Once, not at every try: the log is small.
+                if rt.set_server_problem(Some(problem)).await {
+                    log::error!("Cannot listen on port {port}: {err}");
+                }
             }
         }
-    });
+        tokio::time::sleep(try_every).await;
+    }
+}
+
+pub fn spawn_p2p_services(runtime: AppRuntime) {
+    // 1. Start embedded Axum peer server
+    tauri::async_runtime::spawn(serve_peers(runtime.clone(), Duration::from_secs(15)));
 
     // 2. Start mDNS advertiser & browser
     let mdns_rt = runtime.clone();
@@ -1286,6 +1611,7 @@ pub fn spawn_p2p_services(runtime: AppRuntime) {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         loop {
             sync_rt.reconcile_with_peers().await;
+            sync_rt.retry_unapplied(false).await;
             tokio::time::sleep(RECONCILE_EVERY).await;
         }
     });
@@ -1303,17 +1629,22 @@ async fn handle_state(
         .get("x-peer-token")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
+    let protocol: u32 = headers
+        .get(PROTOCOL_HEADER)
+        .and_then(|v| v.to_str().ok()?.parse().ok())
+        .unwrap_or(0);
     let guard = rt.inner.read().await;
-    if !is_paired_token(&guard.paired_peers, token) {
+    let Some(peer) = paired_with(&guard.paired_peers, token) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(StateResponse {
                 ok: false,
                 active_wallpaper: None,
                 device_id: Some(guard.settings.device_id.clone()),
+                protocol: PROTOCOL,
             }),
         );
-    }
+    };
     (
         StatusCode::OK,
         Json(StateResponse {
@@ -1321,9 +1652,12 @@ async fn handle_state(
             active_wallpaper: guard
                 .active_wallpaper
                 .as_ref()
-                .filter(|w| !w.local_only)
+                .filter(|w| w.may_reach(&peer.device_id))
+                // An older version would pass a private one on.
+                .filter(|w| w.only_for.is_none() || protocol >= PROTOCOL)
                 .map(peer_files::for_peers),
             device_id: Some(guard.settings.device_id.clone()),
+            protocol: PROTOCOL,
         }),
     )
 }
@@ -1356,64 +1690,63 @@ async fn handle_pair(
     Json(req): Json<PairRequest>,
 ) -> (StatusCode, Json<PairResponse>) {
     let peer_ip = addr.ip().to_canonical();
-    let (my_id, my_name, totp) = {
+    let (my_id, my_name, is_open) = {
         let g = rt.inner.read().await;
         (
             g.settings.device_id.clone(),
             g.settings.device_name.clone(),
-            g.totp.clone(),
+            g.pairing_until.is_some_and(|until| Instant::now() < until),
         )
     };
+    let refuse = |code: StatusCode, message: String| {
+        (
+            code,
+            Json(PairResponse {
+                ok: false,
+                message,
+                token: None,
+                device_id: my_id.clone(),
+                name: my_name.clone(),
+                platform: current_platform().to_string(),
+            }),
+        )
+    };
+    if req.device_id.trim().is_empty() || req.port == 0 {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "Invalid peer device metadata.".to_string(),
+        );
+    }
+    // The code is only shown on the devices page, so nobody can have a use for it elsewhere.
+    if !is_open {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            format!(
+                "Open Devices in MFrame on {my_name}, then try again with the code shown there."
+            ),
+        );
+    }
 
     {
+        // Held until the code is checked, so that guesses cannot overtake the count.
         let mut limiter = rt.pair_limiter.lock().await;
         if !limiter.check_allowed(peer_ip, Instant::now()) {
-            return (
+            return refuse(
                 StatusCode::TOO_MANY_REQUESTS,
-                Json(PairResponse {
-                    ok: false,
-                    message: "Too many failed pairing attempts. Please wait a minute.".to_string(),
-                    token: None,
-                    device_id: my_id,
-                    name: my_name,
-                    platform: current_platform().to_string(),
-                }),
+                "Too many wrong codes. Wait a minute and try again.".to_string(),
             );
         }
-    }
-
-    if !verify_totp_pin(&totp, &req.pin) {
-        rt.pair_limiter
-            .lock()
-            .await
-            .record_failure(peer_ip, Instant::now());
-        return (
-            StatusCode::FORBIDDEN,
-            Json(PairResponse {
-                ok: false,
-                message: "Invalid or expired pairing code.".to_string(),
-                token: None,
-                device_id: my_id,
-                name: my_name,
-                platform: current_platform().to_string(),
-            }),
-        );
-    }
-
-    rt.pair_limiter.lock().await.record_success(peer_ip);
-
-    if req.device_id.trim().is_empty() || req.port == 0 {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(PairResponse {
-                ok: false,
-                message: "Invalid peer device metadata.".to_string(),
-                token: None,
-                device_id: my_id,
-                name: my_name,
-                platform: current_platform().to_string(),
-            }),
-        );
+        let mut guard = rt.inner.write().await;
+        if !verify_totp_pin(&guard.totp, &req.pin) {
+            limiter.record_failure(peer_ip, Instant::now());
+            return refuse(
+                StatusCode::FORBIDDEN,
+                format!("Wrong or expired code. Enter the one {my_name} shows now."),
+            );
+        }
+        limiter.record_success(peer_ip);
+        // Every code works once.
+        guard.totp = generate_totp();
     }
 
     let token = uuid::Uuid::new_v4().to_string();
@@ -1446,7 +1779,6 @@ async fn handle_pair(
                 last_seen_ms: paired_at,
             },
         );
-        guard.totp = generate_totp();
     }
     rt.persist().await;
     rt.emit_snapshot().await;
@@ -1480,7 +1812,9 @@ async fn handle_sync(
     let refuse = |code: StatusCode, error: &str| {
         (
             code,
-            Json(serde_json::json!({ "ok": false, "error": error, "deviceId": my_id })),
+            Json(serde_json::json!({
+                "ok": false, "error": error, "deviceId": my_id, "protocol": PROTOCOL
+            })),
         )
     };
     let (state, on_peer, is_newer, auto_apply, default_target) = {
@@ -1506,7 +1840,7 @@ async fn handle_sync(
         let newer = peer_files::should_adopt(&guard, &state);
         // A file still on another device is adopted only after it has been downloaded.
         if newer && !on_peer {
-            guard.active_wallpaper = Some(state.clone());
+            guard.adopt(state.clone());
         }
         (
             state,
@@ -1544,7 +1878,7 @@ async fn handle_sync(
 
     (
         StatusCode::OK,
-        Json(serde_json::json!({ "ok": true, "applied": is_newer })),
+        Json(serde_json::json!({ "ok": true, "applied": is_newer, "protocol": PROTOCOL })),
     )
 }
 

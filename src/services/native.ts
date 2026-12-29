@@ -7,6 +7,8 @@ import type {
   ActiveWallpaperState,
   AppSnapshot,
   PairingLost,
+  SyncCheck,
+  SyncResult,
   WallpaperItem,
   WallpaperProgress,
   WallpaperRegistry,
@@ -152,11 +154,12 @@ export async function applyWallpaper(
   item: WallpaperItem,
   target: string,
   syncToPeers: boolean,
+  isPrivate: boolean,
 ): Promise<string> {
   if (!isTauriRuntime()) {
     return `Preview mode: selected "${item.title}" (${target}${syncToPeers ? ', sync enabled' : ''}). Run via Tauri to apply natively.`
   }
-  return invoke<string>('apply_wallpaper', { item, target, syncToPeers })
+  return invoke<string>('apply_wallpaper', { item, target, syncToPeers, private: isPrivate })
 }
 
 export async function pairDevice(host: string, port: number, pin: string): Promise<AppSnapshot> {
@@ -203,9 +206,15 @@ export async function regeneratePairingPin(): Promise<AppSnapshot> {
   return invoke<AppSnapshot>('regenerate_pairing_pin')
 }
 
-export async function syncNow(): Promise<AppSnapshot> {
-  if (!isTauriRuntime()) return loadBrowserSnapshot()
-  return invoke<AppSnapshot>('sync_now')
+/** `opened`: the app just came to the front, and other devices may not know that it is back. */
+export async function syncNow(opened = false): Promise<SyncCheck> {
+  if (!isTauriRuntime()) return { snapshot: loadBrowserSnapshot(), answered: [], silent: [] }
+  return invoke<SyncCheck>('sync_now', { opened })
+}
+
+/** Other devices can pair for the next minute. */
+export async function keepPairingOpen(): Promise<void> {
+  if (isTauriRuntime()) await invoke('keep_pairing_open')
 }
 
 export interface AndroidUpdate {
@@ -245,6 +254,13 @@ export async function onPairingLost(
 ): Promise<UnlistenFn | null> {
   if (!isTauriRuntime()) return null
   return listen<PairingLost>('pairing-lost', (event) => handler(event.payload))
+}
+
+export async function onSyncResult(
+  handler: (result: SyncResult) => void,
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null
+  return listen<SyncResult>('sync-result', (event) => handler(event.payload))
 }
 
 export async function onWallpaperProgress(

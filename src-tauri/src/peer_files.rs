@@ -28,7 +28,7 @@ use tokio_util::io::ReaderStream;
 use crate::models::{
     ActiveWallpaperState, PairedPeerRecord, WallpaperItem, current_platform, now_ms,
 };
-use crate::p2p::{RuntimeInner, clamp_remote_timestamp, format_peer_url, is_paired_token};
+use crate::p2p::{RuntimeInner, clamp_remote_timestamp, format_peer_url, paired_with};
 use crate::{live, wallpaper};
 
 const PEER_SCHEME: &str = "mframe-peer:";
@@ -206,6 +206,7 @@ pub fn received(mut state: ActiveWallpaperState, peer_id: &str) -> ActiveWallpap
     state.timestamp = clamp_remote_timestamp(state.timestamp, now_ms());
     state.via_device_id = Some(peer_id.to_string());
     state.local_only = false;
+    state.keep_private();
     state
 }
 
@@ -290,7 +291,7 @@ pub async fn fetch_then_adopt(
     if !should_adopt(&guard, state) {
         return Ok(None);
     }
-    guard.active_wallpaper = Some(state.clone());
+    guard.adopt(state.clone());
     Ok(Some(path))
 }
 
@@ -309,14 +310,12 @@ fn shared_file(
     version: &str,
     slot: Slot,
 ) -> Result<Shared, StatusCode> {
-    if !is_paired_token(&inner.paired_peers, token) {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
+    let peer = paired_with(&inner.paired_peers, token).ok_or(StatusCode::UNAUTHORIZED)?;
     let version: i64 = version.parse().map_err(|_| StatusCode::NOT_FOUND)?;
     let active = inner
         .active_wallpaper
         .as_ref()
-        .filter(|w| !w.local_only)
+        .filter(|w| w.may_reach(&peer.device_id))
         .ok_or(StatusCode::NOT_FOUND)?;
     let value = slot.of(&active.item).ok_or(StatusCode::NOT_FOUND)?;
     // Local paths count only in what was picked on this device: a peer must not be able to
@@ -647,6 +646,7 @@ mod tests {
 
     fn state(item: WallpaperItem) -> ActiveWallpaperState {
         ActiveWallpaperState {
+            only_for: None,
             item,
             timestamp: TS,
             apply_at_ms: None,
@@ -684,6 +684,9 @@ mod tests {
             }],
             discovered: Default::default(),
             active_wallpaper: Some(active),
+            unapplied: None,
+            server_problem: None,
+            pairing_until: None,
             totp: generate_totp(),
         }
     }

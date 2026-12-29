@@ -1,10 +1,20 @@
 import { ref, computed } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 import { defineStore } from 'pinia'
-import type { AppSnapshot, RegistryStatus, VariationChoice, WallpaperItem } from '@/types/app'
+import type {
+  AppSnapshot,
+  DeliveryOutcome,
+  RegistryStatus,
+  VariationChoice,
+  WallpaperItem,
+} from '@/types/app'
 import * as native from '@/services/native'
 import type { Size } from '@/utils/aspectRatio'
 import { forDevices } from '@/utils/variations'
+import { errorText } from '@/utils/errorText'
+import { isPrivate } from '@/utils/privacy'
+import { checkText, missedText } from '@/utils/syncResult'
+import { checkLocalNetwork, localNetworkBlocked } from '@/utils/localNetwork'
 import { useAppNotification } from '@/composables/useAppNotification'
 
 export const useWallpaperStore = defineStore('wallpaper', () => {
@@ -67,6 +77,16 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     choices.value = { ...choices.value, [id]: choice }
   }
 
+  /** Whether it is NSFW, by its own labels or those of its collection. */
+  function isPrivateItem(item: WallpaperItem): boolean {
+    const url = itemSources.value[item.id] ?? ''
+    const name = registryStatuses.value.find((entry) => entry.url === url)?.name ?? ''
+    return isPrivate(item, [url, name])
+  }
+
+  // What became of the last wallpaper picked here, by device id.
+  const deliveries = ref<Record<string, DeliveryOutcome>>({})
+
   let listenersReady = false
 
   function findById(id: string): WallpaperItem | undefined {
@@ -113,7 +133,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
         })
       } else {
         const error = result.reason
-        const message = error instanceof Error ? error.message : 'Unable to load registry.'
+        const message = errorText(error, 'Unable to load registry.')
         statuses.push({
           url,
           name: url,
@@ -156,6 +176,13 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
       await native.onPairingLost((lost) => {
         notifications.showPairingToast(lost)
       })
+      await native.onSyncResult((result) => {
+        const news = result.devices.map((d) => [d.deviceId, d.outcome] as const)
+        deliveries.value = { ...deliveries.value, ...Object.fromEntries(news) }
+        const missed = missedText(result)
+        // Trying to catch up goes on in the background, and is no news every time.
+        if (missed && !result.catchUp) notifications.showToast(missed, 'error')
+      })
       await native.onWallpaperProgress((progress) => {
         notifications.updateProgressToast(progress)
       })
@@ -171,9 +198,10 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
 
   async function applyItem(picked: WallpaperItem, target: string, syncToPeers: boolean) {
     applying.value = true
+    deliveries.value = {}
     const item = forDevices(picked, choiceOf(picked.id))
     try {
-      const message = await native.applyWallpaper(item, target, syncToPeers)
+      const message = await native.applyWallpaper(item, target, syncToPeers, isPrivateItem(picked))
       snapshot.value = await native.getAppSnapshot()
       if (!native.isTauriRuntime() && snapshot.value) {
         snapshot.value.activeWallpaper = {
@@ -189,7 +217,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
       }
     } catch (error) {
       notifications.clearProgressToast()
-      const message = error instanceof Error ? error.message : 'Failed to apply wallpaper.'
+      const message = errorText(error, 'Failed to apply wallpaper.')
       notifications.showToast(message, 'error')
     } finally {
       applying.value = false
@@ -221,10 +249,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
         await loadRegistries(cleaned)
       }
     } catch (error) {
-      notifications.showToast(
-        error instanceof Error ? error.message : 'Failed to save settings',
-        'error',
-      )
+      notifications.showToast(errorText(error, 'Failed to save settings'), 'error')
     }
   }
 
@@ -235,7 +260,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
       notifications.showToast('Device paired successfully')
       return true
     } catch (error) {
-      notifications.showToast(error instanceof Error ? error.message : 'Pairing failed', 'error')
+      notifications.showToast(errorText(error, 'Pairing failed'), 'error')
       return false
     }
   }
@@ -245,10 +270,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
       snapshot.value = await native.unpairDevice(deviceId)
       notifications.showToast('Device removed')
     } catch (error) {
-      notifications.showToast(
-        error instanceof Error ? error.message : 'Failed to unpair device',
-        'error',
-      )
+      notifications.showToast(errorText(error, 'Failed to unpair device'), 'error')
     }
   }
 
@@ -266,10 +288,7 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
       snapshot.value = snap
       notifications.showPinToast(snap.pairingPin, snap.pairingPinTtl || 30)
     } catch (error) {
-      notifications.showToast(
-        error instanceof Error ? error.message : 'Failed to get pairing code',
-        'error',
-      )
+      notifications.showToast(errorText(error, 'Failed to get pairing code'), 'error')
     }
   }
 
@@ -279,19 +298,33 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
       snapshot.value = snap
       notifications.showPinToast(snap.pairingPin, snap.pairingPinTtl || 30)
     } catch (error) {
-      notifications.showToast(
-        error instanceof Error ? error.message : 'Failed to rotate pairing secret',
-        'error',
-      )
+      notifications.showToast(errorText(error, 'Failed to rotate pairing secret'), 'error')
+    }
+  }
+
+  // Android stops the app in the background, so it has to look for news when it is back.
+  let lastCheck = Date.now()
+  async function checkOnOpening() {
+    const wasBlocked = localNetworkBlocked.value
+    checkLocalNetwork()
+    const isAllowedNow = wasBlocked && !localNetworkBlocked.value
+    if (Date.now() - lastCheck < 5000 && !isAllowedNow) return
+    lastCheck = Date.now()
+    try {
+      snapshot.value = (await native.syncNow(true)).snapshot
+    } catch {
+      // Nobody asked for it. The regular check follows.
     }
   }
 
   async function triggerSync() {
     try {
-      snapshot.value = await native.syncNow()
-      notifications.showToast('Checked paired devices for updates')
+      const check = await native.syncNow()
+      snapshot.value = check.snapshot
+      const { text, ok } = checkText(check)
+      notifications.showToast(text, ok ? 'ok' : 'error')
     } catch (error) {
-      notifications.showToast(error instanceof Error ? error.message : 'Sync failed', 'error')
+      notifications.showToast(errorText(error, 'Sync failed'), 'error')
     }
   }
 
@@ -330,5 +363,8 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     revealPin,
     rotatePin,
     triggerSync,
+    checkOnOpening,
+    isPrivateItem,
+    deliveries,
   }
 })

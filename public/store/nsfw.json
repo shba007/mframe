@@ -219,7 +219,7 @@
       "url": "nsfw-38805-landscape.jpg",
       "variants": {
         "landscape": "nsfw-38805-landscape.jpg",
-        "portrait": "nsfw-38805-portrait.png"
+        "portrait": "nsfw-38805-landscape.jpg"
       }
     },
     {
@@ -246,7 +246,7 @@
       "url": "nsfw-38788-landscape.jpg",
       "variants": {
         "landscape": "nsfw-38788-landscape.jpg",
-        "portrait": "nsfw-38788-portrait.png"
+        "portrait": "nsfw-38788-landscape.jpg"
       }
     },
     {

@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useIntervalFn, useTimeoutFn, useWebNotification } from '@vueuse/core'
 import type { ActiveWallpaperState, PairingLost, WallpaperProgress } from '@/types/app'
 
@@ -11,6 +11,8 @@ export interface PinToastState {
 
 const toastMessage = ref<string | null>(null)
 const toastType = ref<ToastType>('ok')
+// Reasons take longer to read than "Settings saved".
+const toastMs = computed(() => (toastType.value === 'error' ? 6500 : 3400))
 const syncToast = ref<ActiveWallpaperState | null>(null)
 const pinToast = ref<PinToastState | null>(null)
 const pairingToast = ref<PairingLost | null>(null)
@@ -47,7 +49,7 @@ function ensureTimers() {
     () => {
       toastMessage.value = null
     },
-    3400,
+    toastMs,
     { immediate: false },
   )
   startToastTimer = messageTimer.start

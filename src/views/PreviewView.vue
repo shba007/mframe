@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { useClipboard, useEventListener, useSwipe } from '@vueuse/core'
+import { useClipboard, useEventListener, useLocalStorage, useSwipe } from '@vueuse/core'
 import { useWallpaperStore } from '@/stores/wallpaper'
 import { useAppNotification } from '@/composables/useAppNotification'
 import SlideshowOverlay from '@/components/SlideshowOverlay.vue'
@@ -22,7 +22,9 @@ const store = useWallpaperStore()
 const notify = useAppNotification()
 const { copy, isSupported: clipboardSupported } = useClipboard({ legacy: true })
 
-const syncToPeers = ref(true)
+// Remembered for ordinary wallpapers. An NSFW one stays here unless that is chosen, every time.
+const syncUsually = useLocalStorage('mframe-sync-to-peers', true)
+const syncPrivate = ref(false)
 const extractedPalette = ref<string[]>([])
 const imageFailed = ref(false)
 const useCors = ref(true)
@@ -31,6 +33,20 @@ const slideshowOpen = ref(false)
 const stageRef = ref<HTMLElement | null>(null)
 
 const item = computed(() => store.findById(props.id))
+const isPrivate = computed(() => Boolean(item.value && store.isPrivateItem(item.value)))
+const syncToPeers = computed({
+  get: () => (isPrivate.value ? syncPrivate.value : syncUsually.value),
+  set: (on) => {
+    if (isPrivate.value) syncPrivate.value = on
+    else syncUsually.value = on
+  },
+})
+watch(
+  () => props.id,
+  () => {
+    syncPrivate.value = false
+  },
+)
 
 // The preview shows what this screen would get: the chosen version, or the best one there is.
 // If that file cannot load, it falls back to the one for this kind of device.
@@ -260,6 +276,7 @@ function goBack() {
 async function handleApply() {
   if (!item.value) return
   await store.applyItem(item.value, defaultApplyTarget.value, syncToPeers.value)
+  syncPrivate.value = false
 }
 
 const roundButton =
@@ -614,6 +631,10 @@ const roundButton =
                       : `Push to paired devices (${store.pairedCount})`
                   }}
                 </template>
+              </p>
+              <p v-if="isPrivate && store.pairedCount > 0" class="mt-1 text-xs text-text-secondary">
+                NSFW stays on this device unless you turn this on. It then goes to your paired
+                devices only, and they do not pass it on.
               </p>
               <p v-if="store.lostPeers.length" class="mt-1 text-xs text-danger">
                 {{ store.lostPeers.map((p) => p.name).join(', ') }}

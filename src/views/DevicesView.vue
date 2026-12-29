@@ -1,12 +1,43 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useIntervalFn, useLocalStorage } from '@vueuse/core'
 import QrPairPanel from '@/components/QrPairPanel.vue'
 import { useWallpaperStore } from '@/stores/wallpaper'
 import { useAppNotification } from '@/composables/useAppNotification'
+import { keepPairingOpen } from '@/services/native'
+import { outcomeText } from '@/utils/syncResult'
+import { askLocalNetwork, checkLocalNetwork, localNetworkBlocked } from '@/utils/localNetwork'
+import type { DiscoveredPeer } from '@/types/app'
 
 const store = useWallpaperStore()
 const notify = useAppNotification()
+
+// Other devices can pair only while this page is open, and for a minute after.
+useIntervalFn(
+  () => {
+    if (document.visibilityState === 'visible') void keepPairingOpen()
+  },
+  15_000,
+  { immediateCallback: true },
+)
+
+// Asked once by itself, here where it is clear what for. After that there is a button.
+const askedForNetwork = useLocalStorage('mframe-asked-local-network', false)
+onMounted(() => {
+  checkLocalNetwork()
+  if (!localNetworkBlocked.value || askedForNetwork.value) return
+  askedForNetwork.value = true
+  askLocalNetwork()
+})
+
+/** What to know about a paired device that is not in step, if anything. */
+function peerNote(peer: DiscoveredPeer): string {
+  if (!peer.paired) return ''
+  const outcome = store.deliveries[peer.deviceId]
+  if (outcome && outcome !== 'synced') return outcomeText(outcome)
+  return peer.online ? '' : 'Offline. It catches up once MFrame is open there.'
+}
 
 const manualHost = ref('')
 const manualPort = ref(47831)
@@ -97,6 +128,31 @@ async function handlePairDiscovered(host: string, port: number) {
   <main
     class="safe-pt safe-pb mx-auto min-h-screen w-full max-w-5xl space-y-3 px-3 sm:px-5 lg:px-6"
   >
+    <section
+      v-if="localNetworkBlocked"
+      role="alert"
+      class="flex items-center justify-between gap-3 rounded-[12px] border border-danger/50 bg-surface px-4 py-3.5"
+    >
+      <p class="text-xs text-text-primary">
+        Android keeps MFrame from reaching your other devices. Allow “Nearby devices” to pair and
+        sync over your Wi-Fi.
+      </p>
+      <button
+        type="button"
+        class="shrink-0 cursor-pointer rounded-[8px] bg-accent px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity duration-150 hover:opacity-90"
+        @click="askLocalNetwork()"
+      >
+        Allow
+      </button>
+    </section>
+    <section
+      v-if="store.snapshot?.serverProblem"
+      role="alert"
+      class="rounded-[12px] border border-danger/50 bg-surface px-4 py-3.5 text-xs text-text-primary"
+    >
+      Other devices cannot reach this one. {{ store.snapshot.serverProblem }}
+    </section>
+
     <!-- Top 4-cell hairline status strip -->
     <section
       class="grid grid-cols-2 overflow-hidden rounded-[12px] border border-border-subtle bg-surface sm:grid-cols-4"
@@ -178,6 +234,9 @@ async function handlePairDiscovered(host: string, port: number) {
                 </p>
                 <p v-if="peer.needsPairing" class="mt-1 text-xs text-danger">
                   Needs pairing again. Wallpapers do not reach it.
+                </p>
+                <p v-if="peerNote(peer)" class="mt-1 text-xs text-text-secondary">
+                  {{ peerNote(peer) }}
                 </p>
               </div>
 

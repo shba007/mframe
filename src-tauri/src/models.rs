@@ -123,6 +123,20 @@ fn filled(value: &Option<String>) -> Option<&str> {
 }
 
 impl WallpaperItem {
+    /// Whether it is from an NSFW collection. `isPrivate` in privacy.ts looks for the
+    /// same words, and knows the collection's name too.
+    pub fn looks_private(&self) -> bool {
+        const WORDS: [&str; 5] = ["nsfw", "nude", "nudity", "erotic", "explicit"];
+        [&self.id, &self.title, &self.category, &self.url]
+            .into_iter()
+            .chain(&self.tags)
+            .chain(self.variations.iter().map(|v| &v.url))
+            .any(|text| {
+                let text = text.to_lowercase();
+                WORDS.iter().any(|word| text.contains(word))
+            })
+    }
+
     pub fn video_source(&self) -> Option<&str> {
         filled(&self.video)
     }
@@ -220,9 +234,30 @@ pub struct ActiveWallpaperState {
     /// Picked for this device alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_only: bool,
+    /// The only devices that may have it, by id. Set for private wallpapers, which are not
+    /// passed on to devices further away. `None` is everyone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_for: Option<Vec<String>>,
 }
 
 impl ActiveWallpaperState {
+    /// Whether the device with this id may have it.
+    pub fn may_reach(&self, device_id: &str) -> bool {
+        !self.local_only
+            && self
+                .only_for
+                .as_ref()
+                .is_none_or(|ids| ids.iter().any(|id| id == device_id))
+    }
+
+    /// Versions of the app that do not know `only_for` leave it out. Keeps a private wallpaper
+    /// that came without it where it is.
+    pub fn keep_private(&mut self) {
+        if self.only_for.is_none() && self.item.looks_private() {
+            self.only_for = Some(Vec::new());
+        }
+    }
+
     pub fn key(&self) -> String {
         self.sync_id
             .clone()
@@ -310,6 +345,9 @@ pub struct PersistedState {
     pub settings: AppSettings,
     pub paired_peers: Vec<PairedPeerRecord>,
     pub active_wallpaper: Option<ActiveWallpaperState>,
+    /// The active wallpaper, by its key, while it still has to be put on the screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unapplied: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -323,6 +361,56 @@ pub struct AppSnapshot {
     pub pairing_pin_ttl: u64,
     pub active_wallpaper: Option<ActiveWallpaperState>,
     pub peers: Vec<DiscoveredPeer>,
+    /// Why other devices cannot reach this one, if they cannot.
+    pub server_problem: Option<String>,
+}
+
+/// What became of a wallpaper that was sent to a paired device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Outcome {
+    Synced,
+    /// No answer. It catches up later.
+    Offline,
+    NeedsPairing,
+    /// Its version of MFrame cannot take this wallpaper.
+    NeedsUpdate,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Delivery {
+    pub device_id: String,
+    pub name: String,
+    pub outcome: Outcome,
+}
+
+/// Tells the user which devices got a wallpaper picked here.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncResult {
+    pub title: String,
+    /// Sent again later to a device that had missed it.
+    pub catch_up: bool,
+    pub devices: Vec<Delivery>,
+}
+
+/// What a look at the paired devices found.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckReport {
+    /// The names of the devices that answered, and of those that did not.
+    pub answered: Vec<String>,
+    pub silent: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncCheck {
+    pub snapshot: AppSnapshot,
+    #[serde(flatten)]
+    pub report: CheckReport,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -362,6 +450,9 @@ pub struct StateResponse {
     /// nothing about the one that was meant.
     #[serde(default)]
     pub device_id: Option<String>,
+    /// 0 for versions that did not say.
+    #[serde(default)]
+    pub protocol: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

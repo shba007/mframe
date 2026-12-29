@@ -36,6 +36,9 @@ impl Device {
             paired_peers: Vec::new(),
             discovered: HashMap::new(),
             active_wallpaper: None,
+            unapplied: None,
+            server_problem: None,
+            pairing_until: None,
             totp: generate_totp(),
         }));
         // No kept connections, so that a device that is offline really is.
@@ -62,6 +65,8 @@ impl Device {
             sync_gen: Default::default(),
             peer_fetch_lock: Default::default(),
             failed_sync: Default::default(),
+            retry: Default::default(),
+            applying: Default::default(),
             shown: Default::default(),
             lost: Default::default(),
             save_lock: Default::default(),
@@ -158,11 +163,9 @@ impl Device {
     }
 
     async fn pick_item(&self, item: WallpaperItem, sync: bool) {
-        let active = self.rt.pick(item, "both".to_string(), sync).await;
+        let active = self.rt.pick(item, "both".to_string(), sync, false).await;
         if sync {
-            self.rt
-                .broadcast_wallpaper(active, &AtomicUsize::new(0))
-                .await;
+            self.rt.broadcast_wallpaper(active).await;
         }
     }
 
@@ -185,6 +188,11 @@ impl Device {
     async fn active(&self) -> Option<String> {
         let guard = self.rt.inner.read().await;
         guard.active_wallpaper.as_ref().map(|w| w.item.id.clone())
+    }
+
+    async fn active_state(&self) -> ActiveWallpaperState {
+        let guard = self.rt.inner.read().await;
+        guard.active_wallpaper.clone().unwrap()
     }
 
     /// The bytes of each picture and video this device put on its screen.
@@ -391,12 +399,8 @@ async fn older_picks_never_replace_newer_ones() {
     a.wait_active("newest").await;
     c.wait_active("newest").await;
 
-    a.rt.push(
-        &old,
-        a.rt.inner.read().await.paired_peers.clone(),
-        &AtomicUsize::new(0),
-    )
-    .await;
+    let peers = a.rt.inner.read().await.paired_peers.clone();
+    a.rt.push(&old, peers, false).await;
     for device in [&a, &b, &c] {
         device.rt.reconcile_with_peers().await;
     }
@@ -572,6 +576,7 @@ async fn a_lost_pairing_is_noticed_without_picking_anything() {
     assert!(told.len() == 1 && told[0].missed.is_none());
 
     // Pairing again, as the app does it, clears it.
+    pc.rt.keep_pairing_open().await;
     let pin = current_totp_pin(&pc.rt.inner.read().await.totp);
     let answer: PairResponse = phone
         .rt
@@ -682,4 +687,439 @@ async fn an_update_keeps_the_pairings_and_an_unreadable_file_is_kept() {
     assert!(load_persisted(&a.rt.state_file).paired_peers.is_empty());
     let copy = a.rt.state_file.with_extension("unreadable.json");
     assert_eq!(std::fs::read_to_string(copy).unwrap(), "{ half");
+}
+
+/// A wallpaper from the internet that does not download, as when the network is down.
+fn web_item(id: &str) -> WallpaperItem {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "title": id, "url": format!("http://{id}.invalid/x.png")
+    }))
+    .unwrap()
+}
+
+async fn unapplied(device: &Device) -> Option<String> {
+    device.rt.inner.read().await.unapplied.clone()
+}
+
+/// It counted as received, so it was never tried again and the old picture stayed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_download_is_tried_again_until_it_works() {
+    let (a, b) = (Device::new("a").await, Device::new("b").await);
+    pair(&a, &b).await;
+    a.pick_item(web_item("web"), true).await;
+    until("the first try fails", async || {
+        b.rt.retry.lock().await.is_some()
+    })
+    .await;
+    let key = b.active_state().await.key();
+    assert_eq!(unapplied(&b).await.as_ref(), Some(&key));
+    assert!(b.shown().is_empty());
+    // Also after a restart.
+    b.rt.persist().await;
+    assert_eq!(load_persisted(&b.rt.state_file).unapplied, Some(key));
+
+    // Not before its time, unless the user asks.
+    let tries = async || b.rt.retry.lock().await.as_ref().map(|r| r.tries);
+    b.rt.retry_unapplied(false).await;
+    assert_eq!(tries().await, Some(1));
+    b.rt.retry_unapplied(true).await;
+    assert_eq!(tries().await, Some(2));
+
+    // The network is back: the picture arrives in the cache as a download would leave it.
+    std::fs::create_dir_all(&b.rt.cache_dir).unwrap();
+    let name = wallpaper::cache_base_name("web", "http://web.invalid/x.png");
+    std::fs::write(b.rt.cache_dir.join(format!("{name}-orig.png")), b"picture").unwrap();
+    b.rt.retry.lock().await.as_mut().unwrap().at = Instant::now();
+    b.rt.retry_unapplied(false).await;
+    assert_eq!(b.shown().len(), 1);
+    assert_eq!(unapplied(&b).await, None);
+    assert!(b.rt.retry.lock().await.is_none());
+    b.rt.retry_unapplied(true).await;
+    assert_eq!(b.shown().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_wallpaper_takes_the_place_of_a_retry() {
+    let (a, b) = (Device::new("a").await, Device::new("b").await);
+    pair(&a, &b).await;
+    a.pick_item(web_item("web"), true).await;
+    until("the first try fails", async || {
+        b.rt.retry.lock().await.is_some()
+    })
+    .await;
+    a.pick("newer", 40, false).await;
+    b.wait_shown(1).await;
+    until("nothing is left to do", async || {
+        unapplied(&b).await.is_none()
+    })
+    .await;
+
+    // The same for one picked on the device itself.
+    a.pick_item(web_item("web2"), true).await;
+    b.wait_active("web2").await;
+    b.pick_item(web_item("own"), false).await;
+    assert_eq!(unapplied(&b).await, None);
+}
+
+/// The picture is there, but its video is not a video, so putting it on the screen fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wallpaper_that_could_not_be_set_is_tried_again() {
+    let (a, b) = (Device::new("a").await, Device::new("b").await);
+    pair(&a, &b).await;
+    a.pick("scene", 50, true).await;
+    b.wait_shown(1).await;
+    until("applied", async || unapplied(&b).await.is_none()).await;
+    // Fails now: the video is gone on both devices.
+    let state = b.active_state().await;
+    b.rt.inner.write().await.adopt(state);
+    std::fs::remove_dir_all(b.rt.cache_dir.join("videos")).unwrap();
+    let video = a.dir.join("scene.mp4");
+    let kept = std::fs::read(&video).unwrap();
+    std::fs::remove_file(&video).unwrap();
+    b.rt.retry_unapplied(true).await;
+    // Not `shown`, which reads the video that is gone.
+    assert_eq!(b.rt.shown.lock().unwrap().len(), 1);
+    assert!(unapplied(&b).await.is_some());
+
+    std::fs::write(&video, kept).unwrap();
+    b.rt.retry_unapplied(true).await;
+    assert_eq!(b.shown().len(), 2);
+    assert_eq!(unapplied(&b).await, None);
+}
+
+#[test]
+fn tries_get_further_apart_and_end() {
+    let start = Instant::now();
+    let mut retry = Retry::after(None, "a".to_string(), start);
+    let mut waits = vec![retry.at - start];
+    for _ in 1..RETRY_TIMES {
+        assert!(!retry.is_due(start) && retry.is_due(retry.at));
+        retry = Retry::after(Some(&retry), "a".to_string(), start);
+        waits.push(retry.at - start);
+    }
+    assert!(waits.is_sorted() && waits[1] == waits[0] * 2);
+    assert_eq!(waits.last(), Some(&RETRY_AT_MOST));
+    assert!(!retry.is_due(start + RETRY_AT_MOST * 2));
+    assert_eq!(Retry::after(Some(&retry), "b".to_string(), start).tries, 1);
+}
+
+/// A device that left was shown as online, and every check as a success.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_device_tells_how_it_went() {
+    let (a, mut b) = (Device::new("a").await, Device::new("b").await);
+    let c = Device::new("c").await;
+    pair(&a, &b).await;
+    pair(&a, &c).await;
+    let online = async |id: &str| {
+        let peers = a.rt.snapshot().await.peers;
+        peers.iter().find(|p| p.device_id == id).unwrap().online
+    };
+    let report = a.rt.reconcile_with_peers().await;
+    assert_eq!((report.answered.len(), report.silent.len()), (2, 0));
+    assert!(online("b").await && online("c").await);
+
+    b.go_offline();
+    c.rt.inner.write().await.paired_peers.clear();
+    a.pick("news", 60, false).await;
+    assert!(!online("b").await);
+    let state = a.active_state().await;
+    let sent = a.rt.broadcast_wallpaper(state.clone()).await;
+    let outcome = |id: &str| sent.iter().find(|d| d.device_id == id).unwrap().outcome;
+    assert_eq!(outcome("b"), Outcome::Offline);
+    assert_eq!(outcome("c"), Outcome::NeedsPairing);
+    let report = a.rt.reconcile_with_peers().await;
+    assert_eq!(
+        (report.answered.len(), report.silent),
+        (0, vec!["b".to_string()])
+    );
+
+    b.go_online().await;
+    let report = a.rt.reconcile_with_peers().await;
+    assert_eq!(report.answered, ["b"]);
+    assert!(online("b").await);
+    b.wait_active("news").await;
+}
+
+/// Answers as version 0.1.8 does: it names no protocol. Counts the wallpapers it was sent.
+async fn old_device(status: StatusCode) -> (u16, Arc<AtomicUsize>) {
+    let count = Arc::new(AtomicUsize::new(0));
+    let seen = count.clone();
+    let app = Router::new()
+        .route(
+            "/state",
+            get(|| async { Json(serde_json::json!({ "ok": true, "activeWallpaper": null })) }),
+        )
+        .route(
+            "/sync",
+            post(move || async move {
+                seen.fetch_add(1, Ordering::Relaxed);
+                (
+                    status,
+                    Json(serde_json::json!({ "ok": status.is_success() })),
+                )
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (port, count)
+}
+
+fn private_item(id: &str) -> WallpaperItem {
+    let mut item = web_item(id);
+    item.tags = vec!["NSFW".to_string()];
+    item
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_version_is_named_as_the_reason() {
+    let (a, b) = (Device::new("a").await, Device::new("b").await);
+    pair(&a, &b).await;
+    let (port, seen) = old_device(StatusCode::BAD_REQUEST).await;
+    a.rt.inner.write().await.paired_peers[0].port = port;
+    a.pick("news", 70, false).await;
+    let sent = a.rt.broadcast_wallpaper(a.active_state().await).await;
+    assert_eq!(sent[0].outcome, Outcome::NeedsUpdate);
+    assert_eq!(seen.load(Ordering::Relaxed), 2);
+
+    // It takes ordinary wallpapers, but would pass on private ones, so it is not sent those.
+    let (port, seen) = old_device(StatusCode::OK).await;
+    a.rt.inner.write().await.paired_peers[0].port = port;
+    let sent = a.rt.broadcast_wallpaper(a.active_state().await).await;
+    assert_eq!(sent[0].outcome, Outcome::Synced);
+    a.pick_item(private_item("secret"), true).await;
+    a.rt.reconcile_with_peers().await;
+    let sent = a.rt.broadcast_wallpaper(a.active_state().await).await;
+    assert_eq!(sent[0].outcome, Outcome::NeedsUpdate);
+    assert_eq!(seen.load(Ordering::Relaxed), 1);
+
+    // Nor is it given one when it asks.
+    let ask =
+        a.rt.http_client
+            .get(format_peer_url("127.0.0.1", a.rt.port, "/state"))
+            .header(
+                "x-peer-token",
+                &a.rt.inner.read().await.paired_peers[0].token,
+            );
+    let old: StateResponse = ask
+        .try_clone()
+        .unwrap()
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(old.ok && old.active_wallpaper.is_none());
+    let new = ask.header(PROTOCOL_HEADER, PROTOCOL).send().await.unwrap();
+    let new: StateResponse = new.json().await.unwrap();
+    assert_eq!(new.active_wallpaper.unwrap().item.id, "secret");
+}
+
+/// A private wallpaper goes to the devices it was sent to, and stops there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_wallpaper_is_not_passed_on() {
+    let [a, b, c] = chain().await;
+    a.pick("shared", 10, false).await;
+    c.wait_active("shared").await;
+
+    let mut item = a.active_state().await.item;
+    item.id = "secret".to_string();
+    item.tags = vec!["nsfw".to_string()];
+    a.pick_item(item, true).await;
+    b.wait_active("secret").await;
+    // Paired only afterwards.
+    let late = Device::new("late").await;
+    pair(&a, &late).await;
+    for _ in 0..2 {
+        for device in [&a, &b, &c, &late] {
+            device.rt.reconcile_with_peers().await;
+        }
+    }
+    settle().await;
+    assert_eq!(c.active().await.as_deref(), Some("shared"));
+    assert_eq!(late.active().await, None);
+
+    // C cannot fetch its file either, although B holds it.
+    let version = b.active_state().await.timestamp;
+    let token = c.rt.inner.read().await.paired_peers[0].token.clone();
+    let file = format!("/wallpaper/active/{version}/default");
+    let answer =
+        c.rt.http_client
+            .get(format_peer_url("127.0.0.1", b.rt.port, &file))
+            .header("x-peer-token", token)
+            .send()
+            .await
+            .unwrap();
+    assert_eq!(answer.status().as_u16(), 404);
+
+    // The next ordinary one reaches everybody again.
+    a.pick("after", 20, false).await;
+    c.wait_active("after").await;
+    late.wait_active("after").await;
+}
+
+/// One that was picked, or arrived, before an update keeps to itself as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_wallpaper_from_an_older_version_stays_here() {
+    let (a, b) = (Device::new("a").await, Device::new("b").await);
+    pair(&a, &b).await;
+    a.pick_item(private_item("secret"), true).await;
+    let mut old = a.active_state().await;
+    old.only_for = None;
+    let received = peer_files::received(old.clone(), "a");
+    assert!(!received.may_reach("b"));
+    a.rt.inner.write().await.active_wallpaper = Some(old);
+    a.rt.persist().await;
+    let loaded = load_persisted(&a.rt.state_file);
+    assert!(!loaded.active_wallpaper.unwrap().may_reach("b"));
+}
+
+async fn try_pairing(host: &Device, pin: &str) -> (u16, PairResponse) {
+    let answer = host
+        .rt
+        .http_client
+        .post(format_peer_url("127.0.0.1", host.rt.port, "/pair"))
+        .json(&PairRequest {
+            pin: pin.to_string(),
+            device_id: "guest".to_string(),
+            name: "guest".to_string(),
+            platform: "test".to_string(),
+            port: 1,
+        })
+        .send()
+        .await
+        .unwrap();
+    (answer.status().as_u16(), answer.json().await.unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pairing_needs_the_devices_page() {
+    let pc = Device::new("pc").await;
+    let pin = async || current_totp_pin(&pc.rt.inner.read().await.totp);
+    let (status, answer) = try_pairing(&pc, &pin().await).await;
+    assert_eq!(status, 403);
+    assert!(answer.token.is_none() && answer.message.contains("Open Devices"));
+
+    pc.rt.keep_pairing_open().await;
+    let code = pin().await;
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let (status, answer) = try_pairing(&pc, wrong).await;
+    assert_eq!(status, 403);
+    assert!(answer.message.contains("Wrong or expired"));
+    assert_eq!(try_pairing(&pc, &code).await.0, 200);
+    // The code has been used.
+    assert_eq!(try_pairing(&pc, &code).await.0, 403);
+
+    // The page was closed a while ago.
+    pc.rt.inner.write().await.pairing_until = Some(Instant::now());
+    assert_eq!(try_pairing(&pc, &pin().await).await.0, 403);
+    // The pairing stays, whatever page is open.
+    assert_eq!(pc.rt.inner.read().await.paired_peers.len(), 1);
+}
+
+/// Guesses sent at once must not overtake the count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn many_guesses_at_once_count_too() {
+    let pc = Device::new("pc").await;
+    pc.rt.keep_pairing_open().await;
+    let code = current_totp_pin(&pc.rt.inner.read().await.totp);
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let guesses = (0..60).map(|_| {
+        let (client, port) = (pc.rt.http_client.clone(), pc.rt.port);
+        let body = serde_json::json!({
+            "pin": wrong, "deviceId": "x", "name": "x", "platform": "test", "port": 1
+        });
+        tokio::spawn(async move {
+            let url = format_peer_url("127.0.0.1", port, "/pair");
+            client.post(url).json(&body).send().await.unwrap().status()
+        })
+    });
+    let mut checked = 0;
+    for guess in guesses.collect::<Vec<_>>() {
+        checked += usize::from(guess.await.unwrap() == StatusCode::FORBIDDEN);
+    }
+    assert_eq!(checked, PAIR_MAX_FAILURES as usize);
+}
+
+#[test]
+fn guesses_from_many_addresses_share_one_limit() {
+    let mut limiter = PairRateLimiter::default();
+    let start = Instant::now();
+    let mut guesses = |at: Instant| {
+        let mut count = 0;
+        for host in 1..=250u8 {
+            let ip = IpAddr::from([192, 168, 1, host]);
+            while limiter.check_allowed(ip, at) {
+                limiter.record_failure(ip, at);
+                count += 1;
+            }
+        }
+        count
+    };
+    assert_eq!(guesses(start), PAIR_MAX_FAILURES_OVERALL);
+    assert_eq!(guesses(start + PAIR_WINDOW / 2), 0);
+    // The owner is not kept out for longer than a minute.
+    assert_eq!(guesses(start + PAIR_WINDOW), PAIR_MAX_FAILURES_OVERALL);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_taken_port_is_reported_until_it_is_free() {
+    let mut device = Device::new("pc").await;
+    device.go_offline();
+    let other = loop {
+        if let Ok(l) = std::net::TcpListener::bind(("0.0.0.0", device.rt.port)) {
+            break l;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let server = tokio::spawn(serve_peers(device.rt.clone(), Duration::from_millis(50)));
+    let problem = async || device.rt.snapshot().await.server_problem;
+    until("it is reported", async || problem().await.is_some()).await;
+    assert!(
+        problem()
+            .await
+            .unwrap()
+            .contains(&device.rt.port.to_string())
+    );
+    drop(other);
+    until("it is over", async || problem().await.is_none()).await;
+    let url = format_peer_url("127.0.0.1", device.rt.port, "/health");
+    assert!(
+        device
+            .rt
+            .http_client
+            .get(url)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    server.abort();
+}
+
+#[test]
+fn the_log_names_no_wallpapers_or_places() {
+    for (line, wanted) in [
+        (
+            "Superseded 'My secret' before apply",
+            "Superseded '…' before apply",
+        ),
+        (
+            "Failed: error sending request for url (http://a.b/secret.png)",
+            "Failed: error sending request for url …",
+        ),
+        (
+            "Could not read video 'D:\\secret pictures\\it's.mp4': gone",
+            "Could not read video '…': gone",
+        ),
+        (
+            "Bundled video not found: /store/secret.mp4",
+            "Bundled video not found: …",
+        ),
+        ("Listening on port 47831", "Listening on port 47831"),
+    ] {
+        assert_eq!(loggable(line), wanted);
+    }
 }

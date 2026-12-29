@@ -14,8 +14,8 @@ use tauri::{Manager, State};
 use tokio::sync::RwLock;
 
 use models::{
-    AppSnapshot, PairRequest, PairResponse, PairedPeerRecord, WallpaperItem, WallpaperProgress,
-    WallpaperRegistry, current_platform, now_ms,
+    AppSnapshot, Delivery, Outcome, PairRequest, PairResponse, PairedPeerRecord, SyncCheck,
+    WallpaperItem, WallpaperProgress, WallpaperRegistry, current_platform, now_ms,
 };
 use p2p::{
     AppRuntime, DEFAULT_PORT, RuntimeInner, generate_totp, load_persisted, spawn_p2p_services,
@@ -105,6 +105,7 @@ async fn apply_wallpaper(
     item: WallpaperItem,
     target: String,
     sync_to_peers: bool,
+    private: bool,
 ) -> Result<String, String> {
     let resolved_url = item
         .resolve_url_for_platform(current_platform())
@@ -154,19 +155,12 @@ async fn apply_wallpaper(
         .await?;
     }
 
-    let active = rt.pick(item, target.clone(), sync_to_peers).await;
+    let active = rt.pick(item, target.clone(), sync_to_peers, private).await;
 
-    let reached = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    if sync_to_peers {
-        let reached = reached.clone();
-        let rt_broadcast = rt.inner().clone();
-        let active_broadcast = active.clone();
-        tauri::async_runtime::spawn(async move {
-            rt_broadcast
-                .broadcast_wallpaper(active_broadcast, &reached)
-                .await;
-        });
-    }
+    let sending = sync_to_peers.then(|| {
+        let (rt, active) = (rt.inner().clone(), active.clone());
+        tauri::async_runtime::spawn(async move { rt.broadcast_wallpaper(active).await })
+    });
 
     let rt_persist = rt.inner().clone();
     tauri::async_runtime::spawn(async move {
@@ -205,20 +199,32 @@ async fn apply_wallpaper(
         WallpaperProgress {
             id: Some(item_id),
             title,
-            stage: if reached.load(std::sync::atomic::Ordering::Relaxed) > 0 {
-                "Applied & synced".to_string()
-            } else if active.apply_at_ms.is_some() {
-                "Applied · no device reached yet".to_string()
-            } else if sync_to_peers {
-                "Wallpaper updated · no paired devices".to_string()
-            } else {
-                "Wallpaper updated".to_string()
+            stage: match sending {
+                None => "Wallpaper updated".to_string(),
+                // A device that does not answer takes a few seconds. The rest follows then.
+                Some(sending) if !sending.inner().is_finished() => {
+                    "Applied · still sending to devices".to_string()
+                }
+                Some(sending) => sent_to(&sending.await.unwrap_or_default()),
             },
             progress: 100,
         },
     );
 
     Ok(status_msg)
+}
+
+/// How many of the paired devices took a wallpaper, in the words of the progress ring.
+fn sent_to(devices: &[Delivery]) -> String {
+    let synced = devices
+        .iter()
+        .filter(|d| d.outcome == Outcome::Synced)
+        .count();
+    match devices.len() {
+        0 => "Wallpaper updated · no paired devices".to_string(),
+        all if synced == all => "Applied & synced".to_string(),
+        all => format!("Applied · {synced} of {all} devices"),
+    }
 }
 
 #[tauri::command]
@@ -258,12 +264,19 @@ async fn pair_device(
         .json(&req)
         .send()
         .await
-        .map_err(|e| format!("Could not reach peer at {host}:{port}: {e}"))?;
+        .map_err(|e| {
+            log::warn!("Pairing got no answer: {e}");
+            format!(
+                "No answer from {host_trimmed}. Check that MFrame is open there and that both \
+                 devices are on the same Wi-Fi."
+            )
+        })?;
     let status = raw_resp.status();
-    let resp = raw_resp
-        .json::<PairResponse>()
-        .await
-        .map_err(|e| format!("Invalid pairing response ({status}): {e}"))?;
+    let resp = raw_resp.json::<PairResponse>().await.map_err(|_| {
+        format!(
+            "What answered at {host_trimmed}:{port} is not MFrame ({status}). Check the address."
+        )
+    })?;
 
     if !resp.ok {
         return Err(resp.message);
@@ -358,10 +371,52 @@ async fn regenerate_pairing_pin(rt: State<'_, AppRuntime>) -> Result<AppSnapshot
     Ok(rt.snapshot().await)
 }
 
+/// Looks for news on the paired devices. `opened` is for when the app comes to the front:
+/// other devices may not know that it is back.
 #[tauri::command]
-async fn sync_now(rt: State<'_, AppRuntime>) -> Result<AppSnapshot, String> {
-    rt.reconcile_with_peers().await;
-    Ok(rt.snapshot().await)
+async fn sync_now(rt: State<'_, AppRuntime>, opened: bool) -> Result<SyncCheck, String> {
+    if opened {
+        rt.announce().await;
+    }
+    let report = rt.reconcile_with_peers().await;
+    let retrying = rt.inner().clone();
+    tauri::async_runtime::spawn(async move { retrying.retry_unapplied(true).await });
+    Ok(SyncCheck {
+        snapshot: rt.snapshot().await,
+        report,
+    })
+}
+
+#[tauri::command]
+async fn keep_pairing_open(rt: State<'_, AppRuntime>) -> Result<(), String> {
+    rt.keep_pairing_open().await;
+    Ok(())
+}
+
+/// A small log, also in the installed app. It holds no titles, addresses of pictures, keys or
+/// codes.
+fn log_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    use tauri_plugin_log::{Builder, RotationStrategy, Target, TargetKind};
+    Builder::new()
+        .level(log::LevelFilter::Warn)
+        .level_for("app_lib", log::LevelFilter::Info)
+        .max_file_size(500_000)
+        .rotation_strategy(RotationStrategy::KeepOne)
+        .targets([
+            Target::new(TargetKind::Stdout),
+            Target::new(TargetKind::LogDir {
+                file_name: Some("mframe".to_string()),
+            }),
+        ])
+        .format(|out, message, record| {
+            out.finish(format_args!(
+                "{} {} {}",
+                chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                record.level(),
+                p2p::loggable(&message.to_string())
+            ))
+        })
+        .build()
 }
 
 #[cfg(desktop)]
@@ -433,12 +488,8 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
-            if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
+            if let Err(err) = app.handle().plugin(log_plugin()) {
+                eprintln!("There is no log: {err}");
             }
 
             let app_data_dir = app
@@ -463,6 +514,9 @@ pub fn run() {
                 paired_peers: persisted.paired_peers,
                 discovered: std::collections::HashMap::new(),
                 active_wallpaper: persisted.active_wallpaper,
+                unapplied: persisted.unapplied,
+                server_problem: None,
+                pairing_until: None,
                 totp: generate_totp(),
             }));
             let files = peer_files::PeerFiles {
@@ -475,6 +529,8 @@ pub fn run() {
                 inner,
                 files,
                 failed_sync: Default::default(),
+                retry: Default::default(),
+                applying: Default::default(),
                 save_lock: Default::default(),
                 #[cfg(test)]
                 shown: Default::default(),
@@ -521,6 +577,7 @@ pub fn run() {
             update_settings,
             regenerate_pairing_pin,
             sync_now,
+            keep_pairing_open,
             android_update::check_android_update,
             android_update::install_android_update,
             #[cfg(desktop)]
